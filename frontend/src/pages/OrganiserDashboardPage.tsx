@@ -1,10 +1,26 @@
-import { Ban, Calendar, PlusCircle, RefreshCw, Save } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  Activity,
+  Ban,
+  BarChart3,
+  Calendar,
+  Edit3,
+  Layers,
+  PlusCircle,
+  RefreshCw,
+  ShieldCheck,
+  Ticket,
+  Users,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
+import { AnimatedCounter } from "../components/AnimatedCounter";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusBadge } from "../components/StatusBadge";
-import type { EventItem } from "../types/api";
+import type { EventItem, OrganiserActivityItem } from "../types/api";
 import { formatEventDate, formatPrice } from "../utils/format";
 
 function defaultDateTimeLocal(): string {
@@ -15,13 +31,26 @@ function defaultDateTimeLocal(): string {
   )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function toDateTimeLocal(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return defaultDateTimeLocal();
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function OrganiserDashboardPage() {
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [activity, setActivity] = useState<OrganiserActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  // Create form state
   const [title, setTitle] = useState("");
   const [venue, setVenue] = useState("");
   const [startsAt, setStartsAt] = useState(defaultDateTimeLocal);
@@ -30,17 +59,26 @@ export function OrganiserDashboardPage() {
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const [capacityEdits, setCapacityEdits] = useState<Record<string, number>>({});
+  // Edit modal state
+  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editVenue, setEditVenue] = useState("");
+  const [editStartsAt, setEditStartsAt] = useState("");
+  const [editCapacity, setEditCapacity] = useState(1);
+  const [editPriceUsd, setEditPriceUsd] = useState("0.00");
+  const [editDescription, setEditDescription] = useState("");
+
+  // Cancel confirmation modal
+  const [cancelTarget, setCancelTarget] = useState<EventItem | null>(null);
 
   const loadMyEvents = useCallback(async () => {
     try {
-      const data = await api.listMyEvents();
-      setEvents(data);
-      const nextCaps: Record<string, number> = {};
-      for (const ev of data) {
-        nextCaps[ev.id] = ev.capacity;
-      }
-      setCapacityEdits(nextCaps);
+      const [evData, actData] = await Promise.all([
+        api.listMyEvents(),
+        api.listMyEventActivity(15),
+      ]);
+      setEvents(evData);
+      setActivity(actData);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -55,6 +93,33 @@ export function OrganiserDashboardPage() {
   useEffect(() => {
     loadMyEvents();
   }, [loadMyEvents]);
+
+  const metrics = useMemo(() => {
+    return events.reduce(
+      (acc, ev) => {
+        acc.totalCapacity += ev.capacity;
+        acc.availableSeats += ev.availability.available_seats;
+        acc.activeHolds += ev.availability.active_holds;
+        acc.confirmedBookings += ev.availability.confirmed_bookings;
+        return acc;
+      },
+      {
+        totalCapacity: 0,
+        availableSeats: 0,
+        activeHolds: 0,
+        confirmedBookings: 0,
+      }
+    );
+  }, [events]);
+
+  const utilizationPct =
+    metrics.totalCapacity > 0
+      ? Math.round(
+          ((metrics.confirmedBookings + metrics.activeHolds) /
+            metrics.totalCapacity) *
+            100
+        )
+      : 0;
 
   const handleCreateEvent = async (e: FormEvent) => {
     e.preventDefault();
@@ -99,85 +164,325 @@ export function OrganiserDashboardPage() {
     }
   };
 
-  const handleUpdateCapacity = async (event: EventItem) => {
-    const newCap = capacityEdits[event.id];
-    if (!newCap || newCap === event.capacity) {
-      return;
-    }
+  const openEditModal = (ev: EventItem) => {
+    setEditingEvent(ev);
+    setEditTitle(ev.title);
+    setEditVenue(ev.venue);
+    setEditStartsAt(toDateTimeLocal(ev.starts_at));
+    setEditCapacity(ev.capacity);
+    setEditPriceUsd((ev.price_cents / 100).toFixed(2));
+    setEditDescription(ev.description);
+  };
+
+  const handleSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingEvent) return;
     setError(null);
     setSuccess(null);
-    setBusyId(event.id);
+
+    const parsedDate = new Date(editStartsAt);
+    if (Number.isNaN(parsedDate.getTime())) {
+      setError("Please select a valid event date and time.");
+      return;
+    }
+    const parsedPrice = Math.round(Number.parseFloat(editPriceUsd || "0") * 100);
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      setError("Price must be a valid non-negative dollar amount.");
+      return;
+    }
+
+    setBusyId(editingEvent.id);
     try {
-      await api.updateEvent(event.id, { capacity: newCap });
-      setSuccess(`Updated capacity for "${event.title}" to ${newCap} seats.`);
+      const updated = await api.updateEvent(editingEvent.id, {
+        title: editTitle.trim(),
+        venue: editVenue.trim(),
+        starts_at: parsedDate.toISOString(),
+        capacity: Number(editCapacity),
+        price_cents: parsedPrice,
+        description: editDescription.trim(),
+      });
+      setEditingEvent(null);
+      setSuccess(`Updated "${updated.title}".`);
       await loadMyEvents();
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to update capacity."
+        err instanceof ApiError ? err.message : "Failed to update event."
       );
-      await loadMyEvents();
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleCancelEvent = async (event: EventItem) => {
+  const handleCancelEvent = async () => {
+    if (!cancelTarget) return;
     setError(null);
     setSuccess(null);
-    setBusyId(event.id);
+    setBusyId(cancelTarget.id);
     try {
-      await api.updateEvent(event.id, { status: "cancelled" });
-      setSuccess(`Cancelled "${event.title}".`);
+      await api.updateEvent(cancelTarget.id, { status: "cancelled" });
+      setSuccess(`Cancelled "${cancelTarget.title}".`);
+      setCancelTarget(null);
       await loadMyEvents();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to cancel event."
       );
+      setCancelTarget(null);
     } finally {
       setBusyId(null);
     }
   };
 
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset =
+    circumference - (utilizationPct / 100) * circumference;
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-white">
-            Organiser Dashboard
+          <h1 className="text-3xl font-extrabold text-white tracking-tight">
+            Organiser Hub
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Publish ticketed events, monitor live seat utilization, and manage capacity safely.
+            Publish events, monitor live seat utilization analytics, and edit capacity safely.
           </p>
         </div>
         <button
           type="button"
           onClick={loadMyEvents}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-navy-800 hover:bg-navy-700 text-slate-200 border border-indigo-500/25 self-start"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-navy-900 hover:bg-navy-800 text-slate-200 border border-indigo-500/25 self-start transition-colors"
         >
           <RefreshCw className="w-4 h-4 text-blue-400" />
-          <span>Refresh Stats</span>
+          <span>Refresh Analytics</span>
         </button>
       </div>
 
       {error && (
-        <div className="mb-5">
-          <AlertBanner
-            type="error"
-            message={error}
-            onDismiss={() => setError(null)}
-          />
-        </div>
+        <AlertBanner
+          type="error"
+          message={error}
+          onDismiss={() => setError(null)}
+        />
       )}
       {success && (
-        <div className="mb-5">
-          <AlertBanner
-            type="success"
-            message={success}
-            onDismiss={() => setSuccess(null)}
-          />
-        </div>
+        <AlertBanner
+          type="success"
+          message={success}
+          onDismiss={() => setSuccess(null)}
+        />
       )}
 
+      {/* 5 Animated KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        <div className="glass-card-hover rounded-2xl p-4 animate-fade-slide-up stagger-1">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Total Events</span>
+            <Layers className="w-4 h-4 text-violet-400" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-white">
+            <AnimatedCounter value={events.length} />
+          </div>
+        </div>
+
+        <div className="glass-card-hover rounded-2xl p-4 animate-fade-slide-up stagger-2">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Total Capacity</span>
+            <Users className="w-4 h-4 text-indigo-400" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-white">
+            <AnimatedCounter value={metrics.totalCapacity} />
+          </div>
+        </div>
+
+        <div className="glass-card-hover rounded-2xl p-4 animate-fade-slide-up stagger-3">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Available Seats</span>
+            <Ticket className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-emerald-300">
+            <AnimatedCounter value={metrics.availableSeats} />
+          </div>
+        </div>
+
+        <div className="glass-card-hover rounded-2xl p-4 animate-fade-slide-up stagger-4">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Active Holds</span>
+            <Activity className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-amber-300">
+            <AnimatedCounter value={metrics.activeHolds} />
+          </div>
+        </div>
+
+        <div className="glass-card-hover rounded-2xl p-4 animate-fade-slide-up stagger-5 col-span-2 sm:col-span-1 flex sm:block items-center justify-between">
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+            <span>Confirmed Bookings</span>
+            <ShieldCheck className="w-4 h-4 text-blue-400" />
+          </div>
+          <div className="sm:mt-2 text-2xl font-extrabold text-blue-300">
+            <AnimatedCounter value={metrics.confirmedBookings} />
+          </div>
+        </div>
+      </div>
+
+      {/* Real-Data Analytics + Recent Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 glass-card rounded-2xl p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-violet-400" />
+              <h2 className="text-base font-bold text-white">
+                Live Seat Allocation Analytics
+              </h2>
+            </div>
+            <span className="text-xs font-semibold text-indigo-300 tabular-nums">
+              {utilizationPct}% committed
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center gap-6">
+            {/* SVG Utilization Ring */}
+            <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+              <svg className="w-28 h-28 -rotate-90" viewBox="0 0 100 100">
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={radius}
+                  stroke="rgba(99,102,241,0.18)"
+                  strokeWidth="10"
+                  fill="none"
+                />
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={radius}
+                  stroke="url(#seatSureGauge)"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  fill="none"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                  className="transition-all duration-700"
+                />
+                <defs>
+                  <linearGradient id="seatSureGauge" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#8b5cf6" />
+                    <stop offset="100%" stopColor="#3b82f6" />
+                  </linearGradient>
+                </defs>
+              </svg>
+              <div className="absolute text-center">
+                <div className="text-xl font-extrabold text-white tabular-nums">
+                  {utilizationPct}%
+                </div>
+                <div className="text-[10px] text-slate-400">Used</div>
+              </div>
+            </div>
+
+            {/* Per-Event Stacked Allocation Bars */}
+            <div className="flex-1 w-full space-y-3">
+              {events.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Publish an event to visualize per-event occupancy.
+                </p>
+              ) : (
+                events.slice(0, 4).map((ev) => {
+                  const confirmedW =
+                    ev.capacity > 0
+                      ? (ev.availability.confirmed_bookings / ev.capacity) * 100
+                      : 0;
+                  const heldW =
+                    ev.capacity > 0
+                      ? (ev.availability.active_holds / ev.capacity) * 100
+                      : 0;
+                  return (
+                    <div key={ev.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-200 truncate max-w-[60%]">
+                          {ev.title}
+                        </span>
+                        <span className="text-slate-400 tabular-nums">
+                          {ev.availability.confirmed_bookings} booked ·{" "}
+                          {ev.availability.active_holds} held ·{" "}
+                          {ev.availability.available_seats} open
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-navy-950 overflow-hidden flex">
+                        <div
+                          className="h-full bg-blue-500 transition-all duration-500"
+                          style={{ width: `${confirmedW}%` }}
+                          title="Confirmed bookings"
+                        />
+                        <div
+                          className="h-full bg-amber-400 transition-all duration-500"
+                          style={{ width: `${heldW}%` }}
+                          title="Active holds"
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                  Confirmed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+                  Active Holds
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-navy-950 border border-indigo-500/30" />
+                  Available
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Recent Activity Feed */}
+        <div className="lg:col-span-5 glass-card rounded-2xl p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Activity className="w-5 h-5 text-blue-400" />
+            <h2 className="text-base font-bold text-white">
+              Recent Booking Activity
+            </h2>
+          </div>
+          {activity.length === 0 ? (
+            <div className="p-6 rounded-xl bg-navy-950/75 border border-indigo-500/15 text-center text-xs text-slate-400">
+              No holds or bookings recorded across your events yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+              {activity.slice(0, 8).map((item) => (
+                <div
+                  key={`${item.record_type}-${item.id}`}
+                  className="p-3 rounded-xl bg-navy-950/80 border border-indigo-500/15 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">
+                      {item.event_title}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {item.record_type === "booking" ? "Booking" : "Seat Hold"} ·{" "}
+                      {item.seat_count} seat(s) · {formatEventDate(item.timestamp)}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 shrink-0">
+                    {item.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Create Event + Manage Events */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 glass-card rounded-2xl p-6 h-fit">
           <div className="flex items-center gap-2 mb-5">
@@ -309,11 +614,11 @@ export function OrganiserDashboardPage() {
 
         <div className="lg:col-span-7 space-y-4">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-indigo-300">
-            Your Events ({events.length})
+            Manage Events ({events.length})
           </h2>
 
           {loading ? (
-            <div className="glass-card rounded-2xl p-8 animate-pulse h-48" />
+            <div className="h-48 rounded-2xl skeleton-shimmer" />
           ) : events.length === 0 ? (
             <div className="glass-card rounded-2xl p-10 text-center">
               <Calendar className="w-9 h-9 text-indigo-400 mx-auto mb-3 opacity-80" />
@@ -330,7 +635,10 @@ export function OrganiserDashboardPage() {
               const { available_seats, active_holds, confirmed_bookings } =
                 ev.availability;
               return (
-                <div key={ev.id} className="glass-card rounded-2xl p-5 space-y-4">
+                <div
+                  key={ev.id}
+                  className="glass-card-hover rounded-2xl p-5 space-y-4"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 mb-1">
@@ -350,20 +658,32 @@ export function OrganiserDashboardPage() {
                       </div>
                     </div>
 
-                    {ev.status === "published" && (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleCancelEvent(ev)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 inline-flex items-center gap-1.5"
+                        onClick={() => openEditModal(ev)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-indigo-200 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 inline-flex items-center gap-1.5"
                       >
-                        <Ban className="w-3.5 h-3.5" />
-                        <span>Cancel Event</span>
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
                       </button>
-                    )}
+
+                      {ev.status === "published" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setCancelTarget(ev)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 inline-flex items-center gap-1.5"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>Cancel</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                     <div className="p-2.5 rounded-xl bg-navy-950/75 border border-indigo-500/15">
                       <div className="font-bold text-white tabular-nums">
                         {ev.capacity}
@@ -390,44 +710,10 @@ export function OrganiserDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-indigo-500/15">
-                    <div className="flex items-center gap-2">
-                      <label
-                        htmlFor={`cap-${ev.id}`}
-                        className="text-xs text-slate-300"
-                      >
-                        Update Capacity:
-                      </label>
-                      <input
-                        id={`cap-${ev.id}`}
-                        type="number"
-                        min={1}
-                        max={100000}
-                        value={capacityEdits[ev.id] ?? ev.capacity}
-                        onChange={(e) =>
-                          setCapacityEdits((prev) => ({
-                            ...prev,
-                            [ev.id]: Number(e.target.value),
-                          }))
-                        }
-                        className="w-24 px-2.5 py-1.5 rounded-lg bg-navy-950 border border-indigo-500/25 text-xs text-white tabular-nums"
-                      />
-                      <button
-                        type="button"
-                        disabled={
-                          isBusy ||
-                          (capacityEdits[ev.id] ?? ev.capacity) === ev.capacity
-                        }
-                        onClick={() => handleUpdateCapacity(ev)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 inline-flex items-center gap-1"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>Save</span>
-                      </button>
-                    </div>
+                  <div className="flex justify-end pt-1">
                     <Link
                       to={`/events/${ev.id}`}
-                      className="text-xs font-semibold text-violet-400 hover:text-violet-300"
+                      className="text-xs font-semibold text-violet-300 hover:text-white"
                     >
                       Open Event Page →
                     </Link>
@@ -438,6 +724,143 @@ export function OrganiserDashboardPage() {
           )}
         </div>
       </div>
+
+      {/* Edit Event Modal */}
+      {editingEvent &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/70 backdrop-blur-sm animate-fade-slide-up"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-lg glass-card rounded-2xl p-6 border-indigo-500/35 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-bold text-white">Edit Event</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingEvent(null)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Close edit modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSaveEdit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                    Title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                    Venue
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={editVenue}
+                    onChange={(e) => setEditVenue(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                    Starts At
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={editStartsAt}
+                    onChange={(e) => setEditStartsAt(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                      Capacity
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={100000}
+                      value={editCapacity}
+                      onChange={(e) => setEditCapacity(Number(e.target.value))}
+                      className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                      Price (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={editPriceUsd}
+                      onChange={(e) => setEditPriceUsd(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                    Description
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-navy-950 border border-indigo-500/25 text-sm text-white"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingEvent(null)}
+                    className="px-4 py-2 rounded-xl text-sm text-slate-300 bg-navy-950 border border-indigo-500/25"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyId === editingEvent.id}
+                    className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-violet-600 to-blue-600 disabled:opacity-60"
+                  >
+                    {busyId === editingEvent.id ? "Saving..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      <ConfirmDialog
+        open={cancelTarget !== null}
+        title="Cancel Published Event?"
+        description={
+          cancelTarget
+            ? `Are you sure you want to cancel "${cancelTarget.title}"? New seat holds and confirmations will be blocked immediately.`
+            : ""
+        }
+        confirmLabel="Cancel Event"
+        busy={cancelTarget !== null && busyId === cancelTarget.id}
+        onConfirm={handleCancelEvent}
+        onCancel={() => setCancelTarget(null)}
+      />
     </div>
   );
 }

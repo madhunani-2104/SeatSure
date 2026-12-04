@@ -3,17 +3,102 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: dark;
+    scrollbar-color: rgba(99, 102, 241, 0.35) rgba(5, 8, 20, 0.9);
+    scrollbar-width: thin;
+  }
+
   body {
+    background-color: #050814;
     background-image:
-      radial-gradient(circle at 15% 10%, rgba(124, 58, 237, 0.14), transparent 36%),
-      radial-gradient(circle at 85% 5%, rgba(59, 130, 246, 0.12), transparent 34%),
-      radial-gradient(circle at 50% 100%, rgba(79, 70, 229, 0.08), transparent 45%);
+      radial-gradient(circle at 12% 8%, rgba(124, 58, 237, 0.16), transparent 36%),
+      radial-gradient(circle at 88% 8%, rgba(59, 130, 246, 0.14), transparent 34%),
+      radial-gradient(circle at 50% 100%, rgba(79, 70, 229, 0.1), transparent 45%);
     min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: rgba(5, 8, 20, 0.6);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: rgba(99, 102, 241, 0.35);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(139, 92, 246, 0.55);
   }
 }
 
 @layer utilities {
   .glass-card {
-    @apply bg-navy-900/80 backdrop-blur-xl border border-indigo-500/20 shadow-xl shadow-black/30;
+    @apply bg-navy-900/75 backdrop-blur-xl border border-indigo-500/20 shadow-xl shadow-black/35;
+  }
+
+  .glass-popover {
+    @apply bg-[#090F26] border border-indigo-400/35 shadow-2xl shadow-black/75;
+  }
+
+  .glass-card-hover {
+    @apply glass-card transition-all duration-300 hover:-translate-y-1 hover:border-violet-400/45 hover:shadow-2xl hover:shadow-violet-950/40;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .animated-gradient-wave {
+    background-size: 220% 220%;
+    @apply animate-wave-shift;
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      rgba(17, 26, 58, 0.7) 25%,
+      rgba(49, 46, 129, 0.45) 50%,
+      rgba(17, 26, 58, 0.7) 75%
+    );
+    background-size: 200% 100%;
+    @apply animate-shimmer;
+  }
+
+  .stagger-1 {
+    animation-delay: 40ms;
+  }
+  .stagger-2 {
+    animation-delay: 90ms;
+  }
+  .stagger-3 {
+    animation-delay: 140ms;
+  }
+  .stagger-4 {
+    animation-delay: 190ms;
+  }
+  .stagger-5 {
+    animation-delay: 240ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

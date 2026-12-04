@@ -1,133 +1,196 @@
-import { ArrowRight, Lock, Mail, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  ShieldCheck,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
+import { AuthBrandShowcase } from "../components/AuthBrandShowcase";
 import { useAuth } from "../context/AuthContext";
 
 export function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: { pathname?: string } } | null)?.from
-    ?.pathname || "/events";
+  const requestedFrom = (
+    location.state as { from?: { pathname?: string } } | null
+  )?.from?.pathname;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [loginSuccess, setLoginSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (user) {
-    return <Navigate to={from} replace />;
+  if (user && !loginSuccess) {
+    const defaultHome = user.role === "organiser" ? "/organiser" : "/dashboard";
+    return <Navigate to={requestedFrom || defaultHome} replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!email.trim() || !password) {
+      setError("Please enter both your email address and password.");
+      return;
+    }
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
-      navigate(from, { replace: true });
+      const signedIn = await login(email.trim(), password);
+      setLoginSuccess(true);
+      const target =
+        requestedFrom ||
+        (signedIn.role === "organiser" ? "/organiser" : "/dashboard");
+      window.setTimeout(() => {
+        navigate(target, { replace: true });
+      }, 450);
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
           : "Unable to sign in. Please try again."
       );
-    } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md glass-card rounded-2xl p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-violet-500 to-blue-600 flex items-center justify-center shadow-lg shadow-violet-600/30">
-            <ShieldCheck className="w-6 h-6 text-white" />
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2">
+      <AuthBrandShowcase mode="login" />
+
+      <div className="flex items-center justify-center px-4 sm:px-8 py-12">
+        <div className="w-full max-w-md glass-card rounded-3xl p-7 sm:p-9 animate-fade-slide-up">
+          <div className="flex items-center gap-3 mb-7">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-blue-600 flex items-center justify-center shadow-lg shadow-violet-600/30 lg:hidden">
+              <ShieldCheck className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-extrabold text-white tracking-tight">
+                Sign in to SeatSure
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+                Every Seat Counts. Every Booking Matters.
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-            <p className="text-sm text-slate-400">
-              Sign in to reserve seats with guaranteed inventory
-            </p>
-          </div>
+
+          {error && (
+            <div className="mb-5 animate-fade-slide-up">
+              <AlertBanner
+                type="error"
+                message={error}
+                onDismiss={() => setError(null)}
+              />
+            </div>
+          )}
+
+          {loginSuccess ? (
+            <div className="py-10 text-center space-y-3 animate-check-pop">
+              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
+                <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+              </div>
+              <div className="text-lg font-bold text-white">
+                Authenticated!
+              </div>
+              <p className="text-xs text-slate-400">
+                Loading your SeatSure workspace...
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="login-email"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+                >
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-navy-950/90 border border-indigo-500/25 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-10 pr-11 py-2.5 rounded-xl bg-navy-950/90 border border-indigo-500/25 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full mt-2 py-3 px-4 rounded-xl font-semibold text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 disabled:opacity-60 disabled:cursor-not-allowed shadow-lg shadow-violet-700/30 flex items-center justify-center gap-2 transition-all"
+              >
+                {submitting ? (
+                  <>
+                    <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                    <span>Signing in...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Sign In</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          <p className="mt-6 text-center text-sm text-slate-400">
+            New to SeatSure?{" "}
+            <Link
+              to="/register"
+              className="font-semibold text-violet-400 hover:text-violet-300 transition-colors"
+            >
+              Create an account
+            </Link>
+          </p>
         </div>
-
-        {error && (
-          <div className="mb-5">
-            <AlertBanner
-              type="error"
-              message={error}
-              onDismiss={() => setError(null)}
-            />
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="login-email"
-              className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
-            >
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                id="login-email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-navy-950/90 border border-indigo-500/25 text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
-            >
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                id="login-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-navy-950/90 border border-indigo-500/25 text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full mt-2 py-2.5 px-4 rounded-xl font-semibold text-white bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 disabled:opacity-60 disabled:cursor-not-allowed shadow-lg shadow-violet-700/25 flex items-center justify-center gap-2 transition-all"
-          >
-            <span>{submitting ? "Signing in..." : "Sign In"}</span>
-            {!submitting && <ArrowRight className="w-4 h-4" />}
-          </button>
-        </form>
-
-        <p className="mt-6 text-center text-sm text-slate-400">
-          New to SeatSure?{" "}
-          <Link
-            to="/register"
-            className="font-semibold text-violet-400 hover:text-violet-300"
-          >
-            Create an account
-          </Link>
-        </p>
       </div>
     </div>
   );

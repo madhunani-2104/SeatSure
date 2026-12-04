@@ -58,6 +58,16 @@ export interface EventUpdatePayload {
   status?: EventStatus;
 }
 
+export interface OrganiserActivityItem {
+  id: string;
+  event_id: string;
+  event_title: string;
+  record_type: "booking" | "hold" | string;
+  status: string;
+  seat_count: number;
+  timestamp: string;
+}
+
 export interface SeatHold {
   id: string;
   event_id: string;
@@ -96,7 +106,24 @@ export interface MyBookingsResponse {
   server_time: string;
 }
 
-export interface ApiErrorBody {
-  detail?: string;
-  error_code?: string;
+export interface AssistantAction {
+  label: string;
+  kind: "navigate" | "confirm_hold_intent" | "cancel_booking_intent";
+  target_path: string;
+  event_id: string | null;
+  booking_id: string | null;
+  seat_count: number | null;
+}
+
+export interface AssistantQueryResponse {
+  reply: string;
+  mode: "rule-based";
+  llm_connected: boolean;
+  model_label: string;
+  limitation_note: string;
+  events: EventItem[];
+  holds: SeatHold[];
+  bookings: Booking[];
+  actions: AssistantAction[];
+  server_time: string;
 }

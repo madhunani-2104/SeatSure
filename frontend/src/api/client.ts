@@ -1,9 +1,11 @@
 import type {
+  AssistantQueryResponse,
   Booking,
   EventCreatePayload,
   EventItem,
   EventUpdatePayload,
   MyBookingsResponse,
+  OrganiserActivityItem,
   SeatHold,
   TokenResponse,
   User,
@@ -142,6 +144,10 @@ export const api = {
     return request<EventItem[]>("/events/mine");
   },
 
+  listMyEventActivity(limit = 15): Promise<OrganiserActivityItem[]> {
+    return request<OrganiserActivityItem[]>(`/events/mine/activity?limit=${limit}`);
+  },
+
   getEvent(eventId: string): Promise<EventItem> {
     return request<EventItem>(`/events/${eventId}`);
   },
@@ -189,6 +195,16 @@ export const api = {
   cancelBooking(bookingId: string): Promise<Booking> {
     return request<Booking>(`/bookings/${bookingId}/cancel`, {
       method: "POST",
+    });
+  },
+
+  queryAssistant(payload: {
+    message: string;
+    current_event_id?: string | null;
+  }): Promise<AssistantQueryResponse> {
+    return request<AssistantQueryResponse>("/assistant/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 };
