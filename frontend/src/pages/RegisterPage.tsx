@@ -18,7 +18,12 @@ export function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
 
   if (user) {
-    return <Navigate to="/events" replace />;
+    return (
+      <Navigate
+        to={user.role === "organiser" ? "/organiser" : "/events"}
+        replace
+      />
+    );
   }
 
   const handleSubmit = async (e: FormEvent) => {
