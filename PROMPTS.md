@@ -2,7 +2,7 @@
 
 This log documents genuine AI-assisted development interactions during the construction of **SeatSure** on **2026-12-04**, including mistakes caught during execution, technical corrections applied, and verification status.
 
-> **Commit Link Status:** No Git commits have been created on `main` yet; commit links below are marked **Pending initial commit** and will be updated once the repository is committed.
+> **Commit Reference Note:** Initial full-stack implementation landed in local commit `c2fbf78` (`c2fbf78315a31cd06e75ff00c97f84934a57e270`, `"Build SeatSure event booking system"`). Remote GitHub URL will be added once pushed to a private remote.
 
 ---
 
@@ -16,7 +16,7 @@ This log documents genuine AI-assisted development interactions during the const
 - **Correction Applied:**
   - Initialized an isolated repository directly inside `SeatSure` (`git init -b main`).
   - Targeted `C:\Users\vyshu\AppData\Local\Programs\Python\Python313\python.exe` explicitly when creating `backend/.venv`.
-- **Commit Link:** Pending initial commit
+- **Commit Link:** Local commit `c2fbf78` (`"Build SeatSure event booking system"`)
 
 ---
 
@@ -28,7 +28,7 @@ This log documents genuine AI-assisted development interactions during the const
   - The initial draft of `Settings` set a string default (`"dev-only-override-in-env"`) on `jwt_secret_key`, which violated the rule against hardcoded secrets and would have allowed JWT signing without an explicit secret in `.env`.
 - **Correction Applied:**
   - Removed the hardcoded string default (`jwt_secret_key: str | None = Field(default=None)`) and added `Settings.require_jwt_secret()` to enforce a configured secret at runtime while still allowing offline `alembic` metadata inspection without secrets.
-- **Commit Link:** Pending initial commit
+- **Commit Link:** Local commit `c2fbf78` (`"Build SeatSure event booking system"`)
 
 ---
 
@@ -42,7 +42,7 @@ This log documents genuine AI-assisted development interactions during the const
 - **Correction Applied:**
   - Extracted `hold_event_id` as a plain `UUID` before acquiring locks and replaced `db.rollback()` on the idempotent replay branch with `db.commit()` (paired with `expire_on_commit=False`) to release the `Event` lock cleanly without invalidating `Booking` attributes.
   - Kept `@pytest.mark.unit` (`16 passed`) strictly separated from `@pytest.mark.postgres` in `pytest.ini` rather than substituting SQLite.
-- **Commit Link:** Pending initial commit
+- **Commit Link:** Local commit `c2fbf78` (`"Build SeatSure event booking system"`)
 
 ---
 
@@ -56,7 +56,7 @@ This log documents genuine AI-assisted development interactions during the const
 - **Correction Applied:**
   - Restricted `tsconfig.app.json` (`"types": ["vite/client"]`) and `tsconfig.node.json` (`"types": []`), and replaced the intersected error payload type with a clean union `{ detail?: string | Array<{ msg?: string }>; error_code?: string }`.
   - Re-ran `npm run typecheck` and `npm run build`, both passing with exit code `0`.
-- **Commit Link:** Pending initial commit
+- **Commit Link:** Local commit `c2fbf78` (`"Build SeatSure event booking system"`)
 
 ---
 
@@ -71,4 +71,4 @@ This log documents genuine AI-assisted development interactions during the const
 - **Correction Applied:**
   - Updated `pg_engine` in `backend/tests/conftest.py` to resolve `os.getenv("TEST_DATABASE_URL") or get_settings().test_database_url` and assert a `postgresql` scheme.
   - Applied `alembic upgrade head` (`0001_initial_schema (head)`), passed all `22` tests (`16` unit + `6` real PostgreSQL concurrency/idempotency/ownership/expiry/reconciliation tests with `REQUIRE_POSTGRES=1`), and verified `GET /health` returned `200 OK` (`{"status":"ok","database":"connected"}`).
-- **Commit Link:** Pending initial commit
+- **Commit Link:** Local commit `c2fbf78` (`"Build SeatSure event booking system"`)
