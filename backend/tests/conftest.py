@@ -21,6 +21,7 @@ def _test_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
             "test-only-ephemeral-secret-key-for-pytest-suite",
         )
     monkeypatch.setenv("ENABLE_EXPIRY_WORKER", "false")
+    monkeypatch.setenv("AUTO_SEED_DEMO_DATA", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

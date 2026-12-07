@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,13 +11,24 @@ from app.api.routes import assistant, auth, bookings, events, holds
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.exceptions import SeatSureError
+from app.seed import seed_demo_data
 from app.services.expiry_worker import run_expiry_worker
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Manage background hold-expiry worker lifecycle."""
+    """Run safe idempotent demo seed and manage background hold-expiry worker."""
     settings = get_settings()
+    if settings.auto_seed_demo_data:
+        try:
+            with SessionLocal() as db:
+                summary = seed_demo_data(db)
+            logger.info("Startup demo seed check complete: %s", summary)
+        except Exception:
+            logger.exception("Startup demo seed check failed")
+
     stop_event = asyncio.Event()
     worker_task: asyncio.Task | None = None
 

@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
@@ -310,6 +310,10 @@ def seed_demo_data(
     resolved_password = demo_password or os.getenv(
         "SEATSURE_DEMO_PASSWORD", "SeatSureDemo!2026"
     )
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Serialize concurrent container/worker startups so seeding never races.
+        db.execute(text("SELECT pg_advisory_xact_lock(74839201)"))
+
     anchor_utc = datetime.now(timezone.utc)
 
     users_created = 0

@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     hold_duration_seconds: int = 120
     expiry_worker_interval_seconds: int = 15
     enable_expiry_worker: bool = True
+    auto_seed_demo_data: bool = True
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
