@@ -8,6 +8,13 @@ export function formatPrice(priceCents: number): string {
   }).format(priceCents / 100);
 }
 
+export function formatCurrency(cents: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(cents / 100);
+}
+
 export function formatEventDate(iso: string | null | undefined): string {
   if (!iso) {
     return "Date TBD";

@@ -2,11 +2,21 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
 BACKEND_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+
+
+def normalize_postgres_url(url: str) -> str:
+    """Normalize postgres:// or postgresql:// URLs to use the psycopg v3 driver."""
+    cleaned = url.strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -35,6 +45,11 @@ class Settings(BaseSettings):
     enable_expiry_worker: bool = True
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @field_validator("database_url", "test_database_url")
+    @classmethod
+    def _normalize_db_urls(cls, value: str) -> str:
+        return normalize_postgres_url(value)
 
     @property
     def cors_origins_list(self) -> List[str]:

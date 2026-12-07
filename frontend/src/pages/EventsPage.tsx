@@ -8,7 +8,7 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
 import { EventBanner } from "../components/EventBanner";
@@ -31,13 +31,22 @@ const CATEGORIES: Array<"All" | EventCategory> = [
 
 export function EventsPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const initialCatParam = searchParams.get("category");
+  const initialCategory: "All" | EventCategory =
+    initialCatParam && CATEGORIES.includes(initialCatParam as EventCategory)
+      ? (initialCatParam as EventCategory)
+      : "All";
+
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState<"All" | EventCategory>("All");
+  const [category, setCategory] = useState<"All" | EventCategory>(
+    initialCategory
+  );
   const [availableOnly, setAvailableOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>("soonest");
 
@@ -101,6 +110,15 @@ export function EventsPage() {
     });
   }, [events, search, category, availableOnly, sortBy]);
 
+  const totalOpenSeats = useMemo(
+    () => events.reduce((sum, ev) => sum + ev.availability.available_seats, 0),
+    [events]
+  );
+  const freeEventsCount = useMemo(
+    () => events.filter((ev) => ev.price_cents === 0).length,
+    [events]
+  );
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       {/* Header */}
@@ -130,6 +148,30 @@ export function EventsPage() {
           <span>Sync Live Seats</span>
         </button>
       </div>
+
+      {/* Live Catalog Summary Strip */}
+      {!loading && (
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-white tabular-nums">
+              {events.length}
+            </div>
+            <div className="text-[11px] text-slate-400">Published Events</div>
+          </div>
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-emerald-300 tabular-nums">
+              {totalOpenSeats}
+            </div>
+            <div className="text-[11px] text-slate-400">Open Seats</div>
+          </div>
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-blue-300 tabular-nums">
+              {freeEventsCount}
+            </div>
+            <div className="text-[11px] text-slate-400">Free Events</div>
+          </div>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="glass-card rounded-2xl p-4 space-y-3.5">

@@ -21,7 +21,7 @@ import { AnimatedCounter } from "../components/AnimatedCounter";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusBadge } from "../components/StatusBadge";
 import type { EventItem, OrganiserActivityItem } from "../types/api";
-import { formatEventDate, formatPrice } from "../utils/format";
+import { formatCurrency, formatEventDate, formatPrice } from "../utils/format";
 
 function defaultDateTimeLocal(): string {
   const date = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -70,6 +70,8 @@ export function OrganiserDashboardPage() {
 
   // Cancel confirmation modal
   const [cancelTarget, setCancelTarget] = useState<EventItem | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "cancelled">("all");
+  const [manageSearch, setManageSearch] = useState("");
 
   const loadMyEvents = useCallback(async () => {
     try {
@@ -101,6 +103,8 @@ export function OrganiserDashboardPage() {
         acc.availableSeats += ev.availability.available_seats;
         acc.activeHolds += ev.availability.active_holds;
         acc.confirmedBookings += ev.availability.confirmed_bookings;
+        acc.confirmedRevenueCents +=
+          ev.availability.confirmed_bookings * ev.price_cents;
         return acc;
       },
       {
@@ -108,9 +112,22 @@ export function OrganiserDashboardPage() {
         availableSeats: 0,
         activeHolds: 0,
         confirmedBookings: 0,
+        confirmedRevenueCents: 0,
       }
     );
   }, [events]);
+
+  const filteredManagedEvents = useMemo(() => {
+    const q = manageSearch.trim().toLowerCase();
+    return events.filter((ev) => {
+      if (statusFilter !== "all" && ev.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        ev.title.toLowerCase().includes(q) ||
+        ev.venue.toLowerCase().includes(q)
+      );
+    });
+  }, [events, statusFilter, manageSearch]);
 
   const utilizationPct =
     metrics.totalCapacity > 0
@@ -338,9 +355,14 @@ export function OrganiserDashboardPage() {
                 Live Seat Allocation Analytics
               </h2>
             </div>
-            <span className="text-xs font-semibold text-indigo-300 tabular-nums">
-              {utilizationPct}% committed
-            </span>
+            <div className="flex items-center gap-3 text-xs">
+              <span className="font-semibold text-emerald-300 tabular-nums">
+                {formatCurrency(metrics.confirmedRevenueCents)} confirmed rev
+              </span>
+              <span className="font-semibold text-indigo-300 tabular-nums">
+                {utilizationPct}% committed
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -400,14 +422,19 @@ export function OrganiserDashboardPage() {
                       : 0;
                   return (
                     <div key={ev.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-200 truncate max-w-[60%]">
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <span className="font-medium text-slate-200 truncate max-w-[50%]">
                           {ev.title}
                         </span>
-                        <span className="text-slate-400 tabular-nums">
+                        <span className="text-slate-400 tabular-nums text-[11px]">
                           {ev.availability.confirmed_bookings} booked ·{" "}
                           {ev.availability.active_holds} held ·{" "}
-                          {ev.availability.available_seats} open
+                          {ev.availability.available_seats} open ·{" "}
+                          <span className="text-emerald-300 font-semibold">
+                            {formatCurrency(
+                              ev.availability.confirmed_bookings * ev.price_cents
+                            )}
+                          </span>
                         </span>
                       </div>
                       <div className="w-full h-2.5 rounded-full bg-navy-950 overflow-hidden flex">
@@ -613,24 +640,53 @@ export function OrganiserDashboardPage() {
         </div>
 
         <div className="lg:col-span-7 space-y-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-indigo-300">
-            Manage Events ({events.length})
-          </h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-indigo-300">
+              Manage Events ({filteredManagedEvents.length}/{events.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={manageSearch}
+                onChange={(e) => setManageSearch(e.target.value)}
+                placeholder="Filter your events..."
+                className="px-3 py-1.5 rounded-xl bg-navy-950/90 border border-indigo-500/25 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500"
+              />
+              {(["all", "published", "cancelled"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors ${
+                    statusFilter === st
+                      ? "bg-violet-600 text-white"
+                      : "bg-navy-950/80 text-slate-400 hover:text-white border border-indigo-500/20"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {loading ? (
             <div className="h-48 rounded-2xl skeleton-shimmer" />
-          ) : events.length === 0 ? (
+          ) : filteredManagedEvents.length === 0 ? (
             <div className="glass-card rounded-2xl p-10 text-center">
               <Calendar className="w-9 h-9 text-indigo-400 mx-auto mb-3 opacity-80" />
               <div className="text-white font-semibold">
-                No events created yet
+                {events.length === 0
+                  ? "No events created yet"
+                  : "No matching events"}
               </div>
               <p className="text-xs text-slate-400 mt-1">
-                Use the form on the left to publish your first event.
+                {events.length === 0
+                  ? "Use the form on the left to publish your first event."
+                  : "Try clearing your search or status filter."}
               </p>
             </div>
           ) : (
-            events.map((ev) => {
+            filteredManagedEvents.map((ev) => {
               const isBusy = busyId === ev.id;
               const { available_seats, active_holds, confirmed_bookings } =
                 ev.availability;

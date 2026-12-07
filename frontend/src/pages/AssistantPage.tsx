@@ -4,6 +4,7 @@ import {
   Calendar,
   Info,
   MapPin,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -28,6 +29,8 @@ const PROMPT_GROUPS = [
     title: "Discover Events",
     prompts: [
       "Find technology events",
+      "Find free events",
+      "Show workshops",
       "Show events with at least 3 seats available",
     ],
   },
@@ -193,18 +196,36 @@ export function AssistantPage() {
 
         {/* Right Chat Workspace */}
         <div className="lg:col-span-8 glass-card rounded-3xl border-violet-500/30 flex flex-col h-[600px] max-h-[75vh] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-indigo-500/20 bg-gradient-to-r from-violet-950/70 via-navy-900/90 to-blue-950/70 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-blue-600 flex items-center justify-center shadow-md shadow-violet-600/30">
-              <Bot className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-white">
-                SeatSure Assistant
+          <div className="px-5 py-3.5 border-b border-indigo-500/20 bg-gradient-to-r from-violet-950/70 via-navy-900/90 to-blue-950/70 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-blue-600 flex items-center justify-center shadow-md shadow-violet-600/30">
+                <Bot className="w-5 h-5 text-white" />
               </div>
-              <div className="text-[11px] text-violet-300">
-                Connected to FastAPI `/api/v1/assistant/query`
+              <div>
+                <div className="text-sm font-bold text-white">
+                  SeatSure Assistant
+                </div>
+                <div className="text-[11px] text-violet-300">
+                  Connected to FastAPI `/api/v1/assistant/query`
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() =>
+                setMessages([
+                  {
+                    id: `intro-${Date.now()}`,
+                    sender: "assistant",
+                    text: "Chat cleared. Ask me to search live events, check exact seat availability, inspect your upcoming bookings, or guide you into a hold & checkout flow.",
+                  },
+                ])
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:text-white bg-navy-950/80 border border-indigo-500/25 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Clear</span>
+            </button>
           </div>
 
           <div

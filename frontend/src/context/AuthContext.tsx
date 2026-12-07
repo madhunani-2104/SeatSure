@@ -19,6 +19,8 @@ import type { User, UserRole } from "../types/api";
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  justSignedOut: boolean;
+  clearSignedOut: () => void;
   login: (email: string, password: string) => Promise<User>;
   register: (payload: {
     email: string;
@@ -34,9 +36,15 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [justSignedOut, setJustSignedOut] = useState<boolean>(false);
+
+  const clearSignedOut = useCallback(() => {
+    setJustSignedOut(false);
+  }, []);
 
   const logout = useCallback(() => {
     clearStoredToken();
+    setJustSignedOut(true);
     setUser(null);
   }, []);
 
@@ -79,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.login({ email, password });
     setStoredToken(res.access_token);
+    setJustSignedOut(false);
     setUser(res.user);
     return res.user;
   }, []);
@@ -92,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }) => {
       const res = await api.register(payload);
       setStoredToken(res.access_token);
+      setJustSignedOut(false);
       setUser(res.user);
       return res.user;
     },
@@ -99,8 +109,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, register, logout }),
-    [user, loading, login, register, logout]
+    () => ({
+      user,
+      loading,
+      justSignedOut,
+      clearSignedOut,
+      login,
+      register,
+      logout,
+    }),
+    [user, loading, justSignedOut, clearSignedOut, login, register, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

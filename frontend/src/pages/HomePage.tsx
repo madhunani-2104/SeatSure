@@ -10,8 +10,11 @@ import {
   Sparkles,
   Ticket,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import type { EventItem } from "../types/api";
 
 const GUARANTEES = [
   {
@@ -54,9 +57,42 @@ const WORKFLOW = [
   },
 ];
 
+const CATEGORIES_PREVIEW = [
+  "Technology",
+  "Conference",
+  "Workshop",
+  "Music & Arts",
+  "Business",
+  "Community",
+];
+
 export function HomePage() {
   const { user } = useAuth();
   const dashboardPath = user?.role === "organiser" ? "/organiser" : "/dashboard";
+  const [liveEvents, setLiveEvents] = useState<EventItem[] | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setLiveEvents(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .listEvents(false)
+      .then((data) => {
+        if (!cancelled) setLiveEvents(data);
+      })
+      .catch(() => {
+        // Non-blocking live metric preview
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const totalOpenSeats = liveEvents
+    ? liveEvents.reduce((sum, ev) => sum + ev.availability.available_seats, 0)
+    : null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -135,6 +171,19 @@ export function HomePage() {
               <p className="text-base text-slate-300 leading-relaxed max-w-2xl">
                 Reserve timed seat holds, confirm bookings with idempotency protection, manage live events, and discover availability through our PostgreSQL-backed SeatSure Assistant.
               </p>
+
+              {liveEvents !== null && totalOpenSeats !== null && (
+                <div className="inline-flex flex-wrap items-center gap-3 px-4 py-2 rounded-2xl bg-navy-900/85 border border-emerald-500/30 text-xs text-emerald-200">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="font-semibold tabular-nums">
+                    {liveEvents.length} Live Published Events
+                  </span>
+                  <span className="text-slate-500">·</span>
+                  <span className="tabular-nums">
+                    {totalOpenSeats} Seats Open Now
+                  </span>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-3.5 pt-1">
                 {user ? (
@@ -238,6 +287,35 @@ export function HomePage() {
                 </p>
               </div>
             ))}
+          </div>
+        </section>
+
+        {/* Category Browse Strip */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
+          <div className="glass-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                Explore by Category
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                Jump straight into live curated categories
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORIES_PREVIEW.map((cat) => (
+                <Link
+                  key={cat}
+                  to={
+                    user
+                      ? `/events?category=${encodeURIComponent(cat)}`
+                      : "/login"
+                  }
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold bg-navy-950/85 hover:bg-violet-600/25 text-slate-200 hover:text-white border border-indigo-500/25 transition-all"
+                >
+                  {cat}
+                </Link>
+              ))}
+            </div>
           </div>
         </section>
 

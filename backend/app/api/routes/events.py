@@ -8,9 +8,16 @@ from app.api.deps import get_current_user, require_organiser
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
+from app.models.booking import Booking
 from app.models.event import Event, EventStatus
+from app.models.hold import HoldStatus, SeatHold
 from app.models.user import User
-from app.schemas.event import EventCreateRequest, EventOut, EventUpdateRequest
+from app.schemas.event import (
+    EventCreateRequest,
+    EventOut,
+    EventUpdateRequest,
+    OrganiserActivityItem,
+)
 from app.schemas.hold import HoldCreateRequest, HoldOut
 from app.services.inventory import (
     create_hold,
@@ -73,6 +80,75 @@ def list_my_events(
         ).all()
     )
     return [_serialize_event(db, event) for event in events]
+
+
+@router.get("/mine/activity", response_model=list[OrganiserActivityItem])
+def list_my_event_activity(
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Session = Depends(get_db),
+    organiser: User = Depends(require_organiser),
+) -> list[OrganiserActivityItem]:
+    """Return recent hold and booking activity across the organiser's own events."""
+    now = utc_now()
+    my_events = list(
+        db.scalars(select(Event).where(Event.organiser_id == organiser.id)).all()
+    )
+    if not my_events:
+        return []
+
+    event_titles = {ev.id: ev.title for ev in my_events}
+    event_ids = list(event_titles.keys())
+
+    recent_bookings = list(
+        db.scalars(
+            select(Booking)
+            .where(Booking.event_id.in_(event_ids))
+            .order_by(Booking.updated_at.desc())
+            .limit(limit)
+        ).all()
+    )
+    recent_holds = list(
+        db.scalars(
+            select(SeatHold)
+            .where(SeatHold.event_id.in_(event_ids))
+            .order_by(SeatHold.updated_at.desc())
+            .limit(limit)
+        ).all()
+    )
+
+    items: list[OrganiserActivityItem] = []
+    for b in recent_bookings:
+        items.append(
+            OrganiserActivityItem(
+                id=b.id,
+                event_id=b.event_id,
+                event_title=event_titles.get(b.event_id, "Event"),
+                record_type="booking",
+                status=b.status.value,
+                seat_count=b.seat_count,
+                timestamp=b.cancelled_at or b.created_at,
+            )
+        )
+    for h in recent_holds:
+        effective_status = (
+            HoldStatus.EXPIRED
+            if h.status == HoldStatus.ACTIVE and h.expires_at <= now
+            else h.status
+        )
+        items.append(
+            OrganiserActivityItem(
+                id=h.id,
+                event_id=h.event_id,
+                event_title=event_titles.get(h.event_id, "Event"),
+                record_type="hold",
+                status=effective_status.value,
+                seat_count=h.seat_count,
+                timestamp=h.updated_at,
+            )
+        )
+
+    items.sort(key=lambda item: item.timestamp, reverse=True)
+    return items[:limit]
 
 
 @router.get("/{event_id}", response_model=EventOut)

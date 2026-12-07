@@ -7,7 +7,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
@@ -15,12 +15,16 @@ import { AuthBrandShowcase } from "../components/AuthBrandShowcase";
 import { useAuth } from "../context/AuthContext";
 
 export function LoginPage() {
-  const { user, login } = useAuth();
+  const { user, login, clearSignedOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const requestedFrom = (
     location.state as { from?: { pathname?: string } } | null
   )?.from?.pathname;
+
+  useEffect(() => {
+    clearSignedOut();
+  }, [clearSignedOut]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -190,6 +194,37 @@ export function LoginPage() {
               Create an account
             </Link>
           </p>
+
+          <div className="mt-5 pt-5 border-t border-indigo-500/20">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              Demo Account Quick-Fill
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setEmail("demo.attendee@seatsure.dev")}
+                className="px-2.5 py-2 rounded-xl text-[11px] font-medium bg-navy-950/85 hover:bg-violet-600/20 text-slate-200 border border-indigo-500/25 transition-colors text-left"
+              >
+                <div className="font-semibold text-violet-200">Demo Attendee</div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  demo.attendee@seatsure.dev
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEmail("demo.organiser@seatsure.dev")}
+                className="px-2.5 py-2 rounded-xl text-[11px] font-medium bg-navy-950/85 hover:bg-blue-600/20 text-slate-200 border border-indigo-500/25 transition-colors text-left"
+              >
+                <div className="font-semibold text-blue-200">Demo Organiser</div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  demo.organiser@seatsure.dev
+                </div>
+              </button>
+            </div>
+            <p className="mt-2 text-[10px] text-slate-500">
+              Seeded via <code className="text-indigo-300">python -m app.seed</code> (password configured via <code className="text-indigo-300">SEATSURE_DEMO_PASSWORD</code>).
+            </p>
+          </div>
         </div>
       </div>
     </div>

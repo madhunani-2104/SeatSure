@@ -20,6 +20,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import type { Booking, EventItem, SeatHold } from "../types/api";
 import { formatEventDate, formatPrice } from "../utils/format";
+import { inferEventCategory } from "../utils/eventVisuals";
 
 export function AttendeeDashboardPage() {
   const { user } = useAuth();
@@ -75,6 +76,30 @@ export function AttendeeDashboardPage() {
         .filter((ev) => ev.availability.available_seats > 0)
         .slice(0, 3),
     [events]
+  );
+
+  const categoryBreakdown = useMemo(() => {
+    const eventMap = new Map(events.map((e) => [e.id, e]));
+    const counts = new Map<string, number>();
+    for (const b of confirmedBookings) {
+      const ev = eventMap.get(b.event_id);
+      const cat = ev
+        ? inferEventCategory(ev).category
+        : inferEventCategory({
+            title: b.event_title ?? "",
+            description: "",
+            venue: b.event_venue ?? "",
+          }).category;
+      counts.set(cat, (counts.get(cat) ?? 0) + b.seat_count);
+    }
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const totalSeats = entries.reduce((sum, [, s]) => sum + s, 0);
+    return { entries, totalSeats };
+  }, [confirmedBookings, events]);
+
+  const totalConfirmedSeats = useMemo(
+    () => confirmedBookings.reduce((sum, b) => sum + b.seat_count, 0),
+    [confirmedBookings]
   );
 
   return (
@@ -264,8 +289,13 @@ export function AttendeeDashboardPage() {
                   className="p-3.5 rounded-xl bg-navy-950/80 border border-indigo-500/15 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge status={b.status} />
+                      {b.idempotency_key.startsWith("demo-seed-") && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                          Demo
+                        </span>
+                      )}
                       <span className="text-sm font-semibold text-white">
                         {b.event_title ?? "Event"}
                       </span>
@@ -286,6 +316,49 @@ export function AttendeeDashboardPage() {
           )}
         </div>
       </div>
+
+      {/* Category Seat Breakdown (from real confirmed bookings) */}
+      {!loading && categoryBreakdown.entries.length > 0 && (
+        <section className="glass-card rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold uppercase tracking-wider text-violet-300">
+                Your Booked Seats by Category
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Live breakdown across {totalConfirmedSeats} confirmed seat(s) in PostgreSQL
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {categoryBreakdown.entries.map(([cat, seats]) => {
+              const pct =
+                categoryBreakdown.totalSeats > 0
+                  ? Math.round((seats / categoryBreakdown.totalSeats) * 100)
+                  : 0;
+              return (
+                <div
+                  key={cat}
+                  className="p-3.5 rounded-xl bg-navy-950/80 border border-indigo-500/15 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">{cat}</span>
+                    <span className="text-slate-300 tabular-nums">
+                      {seats} seat(s) · {pct}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-navy-900 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-violet-500 to-blue-500 transition-all duration-500"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Recommended Available Events */}
       <section className="space-y-4">

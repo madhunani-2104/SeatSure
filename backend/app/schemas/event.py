@@ -76,3 +76,13 @@ class EventOut(BaseModel):
     status: EventStatus
     created_at: datetime
     availability: EventAvailability
+
+
+class OrganiserActivityItem(BaseModel):
+    id: UUID
+    event_id: UUID
+    event_title: str
+    record_type: str
+    status: str
+    seat_count: int
+    timestamp: datetime

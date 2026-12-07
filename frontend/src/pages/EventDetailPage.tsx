@@ -300,8 +300,8 @@ export function EventDetailPage() {
             </div>
           </div>
 
-          <div className="pt-4 border-t border-indigo-500/20">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+          <div className="pt-4 border-t border-indigo-500/20 space-y-4">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Live Inventory Reconciliation
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
@@ -330,11 +330,79 @@ export function EventDetailPage() {
                 <div className="text-[11px] text-slate-400">Confirmed</div>
               </div>
             </div>
+
+            <div className="space-y-1.5">
+              <div className="w-full h-2.5 rounded-full bg-navy-950 overflow-hidden flex border border-indigo-500/15">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-500"
+                  style={{
+                    width: `${capacity > 0 ? (confirmed_bookings / capacity) * 100 : 0}%`,
+                  }}
+                />
+                <div
+                  className="h-full bg-amber-400 transition-all duration-500"
+                  style={{
+                    width: `${capacity > 0 ? (active_holds / capacity) * 100 : 0}%`,
+                  }}
+                />
+                <div
+                  className="h-full bg-emerald-500/55 transition-all duration-500"
+                  style={{
+                    width: `${capacity > 0 ? (available_seats / capacity) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500" />
+                  Confirmed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Held
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500/70" />
+                  Available
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Right Checkout / Hold Panel */}
-        <div className="lg:col-span-5 glass-card rounded-3xl p-6 flex flex-col justify-between border-violet-500/30 h-fit sticky top-20">
+        <div className="lg:col-span-5 glass-card rounded-3xl p-6 flex flex-col justify-between border-violet-500/30 h-fit sticky top-20 space-y-5">
+          {/* 3-step checkout progress */}
+          <div className="grid grid-cols-3 gap-1.5 text-[10px] font-semibold">
+            <div
+              className={`px-2 py-1.5 rounded-lg text-center border ${
+                !activeHold && !confirmedBooking
+                  ? "bg-violet-600/25 border-violet-400/50 text-white"
+                  : "bg-navy-950/75 border-indigo-500/15 text-slate-400"
+              }`}
+            >
+              1. Select
+            </div>
+            <div
+              className={`px-2 py-1.5 rounded-lg text-center border ${
+                activeHold
+                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                  : "bg-navy-950/75 border-indigo-500/15 text-slate-400"
+              }`}
+            >
+              2. 2-Min Hold
+            </div>
+            <div
+              className={`px-2 py-1.5 rounded-lg text-center border ${
+                confirmedBooking
+                  ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                  : "bg-navy-950/75 border-indigo-500/15 text-slate-400"
+              }`}
+            >
+              3. Confirmed
+            </div>
+          </div>
+
           {activeHold ? (
             <div className="animate-fade-slide-up">
               <div className="space-y-2 mb-4">

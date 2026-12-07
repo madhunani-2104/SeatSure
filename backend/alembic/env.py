@@ -4,7 +4,7 @@ import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_postgres_url
 from app.core.database import Base
 import app.models  # noqa: F401  Ensure all ORM models are registered on Base.metadata
 
@@ -14,7 +14,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 settings = get_settings()
-database_url = os.getenv("DATABASE_URL") or settings.database_url
+database_url = normalize_postgres_url(os.getenv("DATABASE_URL") or settings.database_url)
 config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = Base.metadata

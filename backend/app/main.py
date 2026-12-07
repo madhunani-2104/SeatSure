@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api.routes import auth, bookings, events, holds
+from app.api.routes import assistant, auth, bookings, events, holds
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.exceptions import SeatSureError
@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     application = FastAPI(
         title=settings.app_name,
-        version="1.0.0",
+        version="2.0.0",
         lifespan=lifespan,
     )
 
@@ -72,6 +72,7 @@ def create_app() -> FastAPI:
     application.include_router(events.router, prefix=settings.api_v1_prefix)
     application.include_router(holds.router, prefix=settings.api_v1_prefix)
     application.include_router(bookings.router, prefix=settings.api_v1_prefix)
+    application.include_router(assistant.router, prefix=settings.api_v1_prefix)
 
     return application
 

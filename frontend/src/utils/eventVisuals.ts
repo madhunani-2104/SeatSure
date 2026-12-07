@@ -55,21 +55,48 @@ const THEMES: Record<EventCategory, CategoryTheme> = {
 };
 
 export function inferEventCategory(event: Pick<EventItem, "title" | "description" | "venue">): CategoryTheme {
-  const haystack = `${event.title} ${event.description} ${event.venue}`.toLowerCase();
-  if (/(tech|ai|cloud|software|code|dev|cyber|data|api|hackathon|engineering)/.test(haystack)) {
-    return THEMES.Technology;
-  }
-  if (/(workshop|bootcamp|lab|hands-on|training)/.test(haystack)) {
-    return THEMES.Workshop;
-  }
-  if (/(music|concert|jazz|festival|art|band|dj|live)/.test(haystack)) {
+  const titleLower = event.title.toLowerCase();
+  const fullLower = `${event.title} ${event.description} ${event.venue}`.toLowerCase();
+
+  // Check primary format keywords in title first with word boundaries so
+  // substrings inside unrelated words (e.g. "open-air" or "Jayamahal") never hijack categories.
+  if (/\b(concert|festival|synthwave|electronic|music|jazz|band|dj)\b/.test(titleLower)) {
     return THEMES["Music & Arts"];
   }
-  if (/(startup|founder|business|finance|product|leadership)/.test(haystack)) {
+  if (/\b(workshop|bootcamp|hands-on|lab|training)\b/.test(titleLower)) {
+    return THEMES.Workshop;
+  }
+  if (/\b(founders|roundtable|business|startup|finance|leadership)\b/.test(titleLower)) {
     return THEMES.Business;
   }
-  if (/(summit|conference|expo|symposium|keynote|forum|launch)/.test(haystack)) {
+  if (/\b(meetup|lightning talks|community|open source)\b/.test(titleLower)) {
+    return THEMES.Community;
+  }
+  if (/\b(expo|conference|symposium|forum|fintech)\b/.test(titleLower)) {
     return THEMES.Conference;
+  }
+  if (/\b(tech|ai|cloud|software|code|dev|cyber|data|api|hackathon|engineering|kubernetes|postgresql|typescript|summit)\b/.test(titleLower)) {
+    return THEMES.Technology;
+  }
+
+  // Fallback to full text with strict word boundaries
+  if (/\b(concert|festival|music|jazz|band|dj)\b/.test(fullLower)) {
+    return THEMES["Music & Arts"];
+  }
+  if (/\b(workshop|bootcamp|hands-on|lab|training)\b/.test(fullLower)) {
+    return THEMES.Workshop;
+  }
+  if (/\b(founders|roundtable|business|startup|finance|leadership)\b/.test(fullLower)) {
+    return THEMES.Business;
+  }
+  if (/\b(meetup|community|open source|lightning talks)\b/.test(fullLower)) {
+    return THEMES.Community;
+  }
+  if (/\b(conference|expo|symposium|keynote|forum|summit)\b/.test(fullLower)) {
+    return THEMES.Conference;
+  }
+  if (/\b(tech|technology|ai|cloud|software|developer|cyber|data|hackathon|engineering)\b/.test(fullLower)) {
+    return THEMES.Technology;
   }
   return THEMES.Community;
 }

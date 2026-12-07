@@ -5,7 +5,7 @@ import jwt
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_postgres_url
 from app.core.security import (
     create_access_token,
     decode_access_token,
@@ -111,3 +111,18 @@ def test_schema_validation_rules() -> None:
         capacity=50,
     )
     assert naive_event.starts_at.tzinfo == timezone.utc
+
+
+def test_normalize_postgres_url_handles_cloud_schemes() -> None:
+    assert (
+        normalize_postgres_url("postgres://u:p@host:5432/db")
+        == "postgresql+psycopg://u:p@host:5432/db"
+    )
+    assert (
+        normalize_postgres_url("postgresql://u:p@host:5432/db?sslmode=require")
+        == "postgresql+psycopg://u:p@host:5432/db?sslmode=require"
+    )
+    assert (
+        normalize_postgres_url("postgresql+psycopg://u:p@host:5432/db")
+        == "postgresql+psycopg://u:p@host:5432/db"
+    )

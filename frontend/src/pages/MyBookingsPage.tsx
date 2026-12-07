@@ -159,6 +159,16 @@ export function MyBookingsPage() {
     [bookings]
   );
 
+  const confirmedSummary = useMemo(() => {
+    const confirmed = bookings.filter((b) => b.status === "confirmed");
+    const seats = confirmed.reduce((sum, b) => sum + b.seat_count, 0);
+    const spendCents = confirmed.reduce(
+      (sum, b) => sum + b.seat_count * (b.event_price_cents ?? 0),
+      0
+    );
+    return { count: confirmed.length, seats, spendCents };
+  }, [bookings]);
+
   const displayedBookings = useMemo(() => {
     if (activeTab === "upcoming") return upcomingBookings;
     if (activeTab === "previous") return previousBookings;
@@ -201,6 +211,30 @@ export function MyBookingsPage() {
           <span>Refresh</span>
         </button>
       </div>
+
+      {/* Summary Strip */}
+      {!loading && (
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-emerald-300 tabular-nums">
+              {confirmedSummary.seats}
+            </div>
+            <div className="text-[11px] text-slate-400">Confirmed Seats</div>
+          </div>
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-amber-300 tabular-nums">
+              {activeHolds.length}
+            </div>
+            <div className="text-[11px] text-slate-400">Active Holds</div>
+          </div>
+          <div className="glass-card rounded-2xl px-3 py-2.5">
+            <div className="text-lg font-extrabold text-white tabular-nums">
+              {formatPrice(confirmedSummary.spendCents)}
+            </div>
+            <div className="text-[11px] text-slate-400">Total Booked</div>
+          </div>
+        </div>
+      )}
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2">
@@ -363,6 +397,11 @@ export function MyBookingsPage() {
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center gap-2.5">
                             <StatusBadge status={booking.status} />
+                            {booking.idempotency_key.startsWith("demo-seed-") && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                                Demo
+                              </span>
+                            )}
                             <span className="text-xs font-mono text-slate-400">
                               Ref #{booking.id.slice(0, 8)}
                             </span>

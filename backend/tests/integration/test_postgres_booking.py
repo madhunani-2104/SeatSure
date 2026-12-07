@@ -13,6 +13,8 @@ from app.models.event import Event, EventStatus
 from app.models.hold import HoldStatus, SeatHold
 from app.models.user import User, UserRole
 from app.schemas.event import EventUpdateRequest
+from app.seed import seed_demo_data
+from app.services.assistant import answer_assistant_query
 from app.services.inventory import (
     cancel_booking,
     confirm_hold,
@@ -350,3 +352,116 @@ def test_booking_cancellation_and_full_inventory_reconciliation(
 
         # State now: capacity=10, confirmed=0, active_hold=2 (h3) -> avail=8
         assert _verify_reconciliation(db, event.id) == (10, 2, 0, 8)
+
+
+def test_assistant_queries_live_postgres_without_mutating_inventory(
+    pg_session_factory: sessionmaker[Session],
+) -> None:
+    with pg_session_factory() as db:
+        organiser = _seed_user(db, email="org_ai@seatsure.dev", role=UserRole.ORGANISER)
+        alice = _seed_user(db, email="alice_ai@seatsure.dev")
+        bob = _seed_user(db, email="bob_ai@seatsure.dev")
+        event = _seed_event(db, organiser_id=organiser.id, capacity=6)
+
+        h_alice = create_hold(
+            db, user_id=alice.id, event_id=event.id, seat_count=2, hold_duration_seconds=120
+        )
+        confirm_hold(
+            db, user_id=alice.id, hold_id=h_alice.id, idempotency_key="ai-alice-1"
+        )
+
+        # Bob asks for events with at least 3 seats and his own bookings.
+        resp_avail = answer_assistant_query(
+            db, current_user=bob, message="Show events with at least 3 seats available"
+        )
+        assert resp_avail.mode == "rule-based"
+        assert resp_avail.llm_connected is False
+        assert len(resp_avail.events) == 1
+        assert resp_avail.events[0].availability.available_seats == 4
+
+        # Real-time hold reduces assistant-reported availability immediately.
+        h_bob = create_hold(
+            db, user_id=bob.id, event_id=event.id, seat_count=3, hold_duration_seconds=120
+        )
+        resp_after_hold = answer_assistant_query(
+            db,
+            current_user=bob,
+            message="How many seats are available for this event?",
+            current_event_id=event.id,
+        )
+        assert "1 seat(s) available" in resp_after_hold.reply
+        assert resp_after_hold.events[0].availability.active_holds == 3
+
+        # Asking for more seats than currently available responds honestly.
+        resp_over = answer_assistant_query(
+            db,
+            current_user=bob,
+            message="I want to book 4 seats for SeatSure Concurrency Summit",
+        )
+        assert "only has 1 seat(s) available" in resp_over.reply
+
+        # Releasing the hold restores assistant-reported availability immediately.
+        release_hold(db, user_id=bob.id, hold_id=h_bob.id)
+        resp_after_release = answer_assistant_query(
+            db,
+            current_user=bob,
+            message="How many seats are available for SeatSure Concurrency Summit?",
+        )
+        assert "4 seat(s) available" in resp_after_release.reply
+
+        # Unavailable / nonexistent event returns honest not-found message.
+        resp_missing = answer_assistant_query(
+            db,
+            current_user=bob,
+            message="How many seats are available for Nonexistent Symphony?",
+        )
+        assert "could not find a published event matching" in resp_missing.reply.lower()
+
+        resp_bob_bookings = answer_assistant_query(
+            db, current_user=bob, message="Show my upcoming bookings"
+        )
+        assert resp_bob_bookings.bookings == []
+        assert resp_bob_bookings.holds == []
+
+        resp_alice_bookings = answer_assistant_query(
+            db, current_user=alice, message="Show my upcoming bookings"
+        )
+        assert len(resp_alice_bookings.bookings) == 1
+        assert resp_alice_bookings.bookings[0].seat_count == 2
+
+        # Confirm inventory was untouched by assistant queries.
+        assert _verify_reconciliation(db, event.id) == (6, 0, 2, 4)
+
+
+def test_seed_demo_data_is_idempotent_and_non_destructive(
+    pg_session_factory: sessionmaker[Session],
+) -> None:
+    with pg_session_factory() as db:
+        existing_org = _seed_user(db, email="existing_owner@seatsure.dev", role=UserRole.ORGANISER)
+        existing_event = _seed_event(db, organiser_id=existing_org.id, capacity=9)
+
+        first_run = seed_demo_data(db, demo_password="TestSeedPassword123!")
+        assert first_run == {
+            "users_created": 3,
+            "events_created": 8,
+            "bookings_created": 13,
+            "holds_created": 1,
+        }
+
+        second_run = seed_demo_data(db, demo_password="TestSeedPassword123!")
+        assert second_run == {
+            "users_created": 0,
+            "events_created": 0,
+            "bookings_created": 0,
+            "holds_created": 0,
+        }
+
+        # Existing non-demo event & user must remain intact.
+        assert db.get(User, existing_org.id) is not None
+        assert db.get(Event, existing_event.id) is not None
+        assert _verify_reconciliation(db, existing_event.id) == (9, 0, 0, 9)
+
+        all_events = list(db.scalars(select(Event)).all())
+        assert len(all_events) == 9
+        for ev in all_events:
+            _verify_reconciliation(db, ev.id)

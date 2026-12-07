@@ -1,9 +1,12 @@
 import {
   Bot,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   LayoutDashboard,
+  Lock,
   LogOut,
   Mail,
   Shield,
@@ -11,7 +14,7 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
 import { AnimatedCounter } from "../components/AnimatedCounter";
@@ -21,13 +24,13 @@ import { formatEventDate } from "../utils/format";
 
 export function ProfilePage() {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
 
   const [profile, setProfile] = useState<User | null>(user);
   const [holds, setHolds] = useState<SeatHold[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [myEvents, setMyEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [copiedId, setCopiedId] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadProfile = useCallback(async () => {
@@ -60,7 +63,6 @@ export function ProfilePage() {
 
   const handleLogout = () => {
     logout();
-    navigate("/login", { replace: true });
   };
 
   const activeUser = profile ?? user;
@@ -131,8 +133,30 @@ export function ProfilePage() {
                 Joined {formatEventDate(activeUser.created_at)}
               </span>
             </div>
-            <div className="mt-1 text-[11px] font-mono text-slate-500">
-              User ID: {activeUser.id}
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500">
+              <span>User ID: {activeUser.id}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(activeUser.id).catch(() => {});
+                  setCopiedId(true);
+                  window.setTimeout(() => setCopiedId(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-navy-950/90 hover:bg-navy-800 text-slate-300 border border-indigo-500/20 transition-colors"
+                aria-label="Copy User ID"
+              >
+                {copiedId ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span className="text-emerald-300">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -268,6 +292,34 @@ export function ProfilePage() {
               </div>
             </Link>
           )}
+        </div>
+      </div>
+
+      {/* Security & Session Details */}
+      <div className="glass-card rounded-2xl p-6 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <Lock className="w-4 h-4 text-violet-400" />
+          <span>Account Security & Guarantees</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-navy-950/80 border border-indigo-500/15">
+            <div className="text-slate-400">Password Protection</div>
+            <div className="font-semibold text-slate-100 mt-0.5">
+              Argon2id Salted Hash
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-navy-950/80 border border-indigo-500/15">
+            <div className="text-slate-400">Session Token</div>
+            <div className="font-semibold text-slate-100 mt-0.5">
+              Signed HS256 JWT
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-navy-950/80 border border-indigo-500/15">
+            <div className="text-slate-400">Booking Ownership</div>
+            <div className="font-semibold text-emerald-300 mt-0.5">
+              Backend Enforced (G4)
+            </div>
+          </div>
         </div>
       </div>
     </div>

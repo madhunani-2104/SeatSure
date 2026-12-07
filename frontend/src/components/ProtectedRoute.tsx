@@ -9,7 +9,7 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { user, loading } = useAuth();
+  const { user, loading, justSignedOut } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -24,7 +24,13 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
   }
 
   if (!user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return (
+      <Navigate
+        to="/login"
+        state={justSignedOut ? null : { from: location }}
+        replace
+      />
+    );
   }
 
   if (requiredRole && user.role !== requiredRole) {
