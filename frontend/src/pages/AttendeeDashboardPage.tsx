@@ -3,6 +3,7 @@ import {
   Calendar,
   Clock,
   Compass,
+  ListOrdered,
   MapPin,
   RefreshCw,
   ShieldCheck,
@@ -16,30 +17,39 @@ import { AlertBanner } from "../components/AlertBanner";
 import { AnimatedCounter } from "../components/AnimatedCounter";
 import { CountdownTimer } from "../components/CountdownTimer";
 import { EventBanner } from "../components/EventBanner";
+import { FairQueueEntryCard } from "../components/FairQueueCard";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
-import type { Booking, EventItem, SeatHold } from "../types/api";
+import { useWaitlistActions } from "../hooks/useWaitlistActions";
+import type { Booking, EventItem, SeatHold, WaitlistEntry } from "../types/api";
 import { formatEventDate, formatPrice } from "../utils/format";
 import { inferEventCategory } from "../utils/eventVisuals";
 
 export function AttendeeDashboardPage() {
   const { user } = useAuth();
+  const { acceptOfferAction, declineOfferAction, leaveWaitlistAction } =
+    useWaitlistActions();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [holds, setHolds] = useState<SeatHold[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [waitlist, setWaitlist] = useState<WaitlistEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [wlBusyId, setWlBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setError(null);
     try {
-      const [evData, myData] = await Promise.all([
+      const [evData, myData, wlData] = await Promise.all([
         api.listEvents(false),
         api.getMyBookings(),
+        api.getMyWaitlist(),
       ]);
       setEvents(evData);
       setHolds(myData.holds);
       setBookings(myData.bookings);
+      setWaitlist(wlData);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -50,6 +60,39 @@ export function AttendeeDashboardPage() {
       setLoading(false);
     }
   }, []);
+
+  const handleAcceptWaitlist = async (entry: WaitlistEntry) => {
+    setError(null);
+    setSuccess(null);
+    setWlBusyId(entry.id);
+    const res = await acceptOfferAction(entry);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadDashboard();
+    setWlBusyId(null);
+  };
+
+  const handleDeclineWaitlist = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setWlBusyId(entryId);
+    const res = await declineOfferAction(entryId);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadDashboard();
+    setWlBusyId(null);
+  };
+
+  const handleLeaveWaitlist = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setWlBusyId(entryId);
+    const res = await leaveWaitlistAction(entryId);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadDashboard();
+    setWlBusyId(null);
+  };
 
   useEffect(() => {
     loadDashboard();
@@ -152,6 +195,13 @@ export function AttendeeDashboardPage() {
           type="error"
           message={error}
           onDismiss={() => setError(null)}
+        />
+      )}
+      {success && (
+        <AlertBanner
+          type="success"
+          message={success}
+          onDismiss={() => setSuccess(null)}
         />
       )}
 
@@ -316,6 +366,51 @@ export function AttendeeDashboardPage() {
           )}
         </div>
       </div>
+
+      {/* FairQueue Smart Waiting List & Offers */}
+      {!loading && (
+        <section className="glass-card rounded-2xl p-6 space-y-4 border-violet-500/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ListOrdered className="w-5 h-5 text-violet-400" />
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-violet-200">
+                  FairQueue — Smart Waiting List
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Live FIFO queue positions and limited-time priority seat offers
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/events"
+              className="text-xs font-semibold text-violet-300 hover:text-white"
+            >
+              Explore Events →
+            </Link>
+          </div>
+
+          {waitlist.length === 0 ? (
+            <div className="p-5 rounded-xl bg-navy-950/75 border border-indigo-500/15 text-xs text-slate-400 text-center">
+              You are not currently on any FairQueue waitlist. When an event or section fills up, join FairQueue on its event page for automatic FIFO promotion.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {waitlist.map((entry) => (
+                <FairQueueEntryCard
+                  key={entry.id}
+                  entry={entry}
+                  busy={wlBusyId === entry.id}
+                  onAccept={handleAcceptWaitlist}
+                  onDecline={handleDeclineWaitlist}
+                  onLeave={handleLeaveWaitlist}
+                  onExpire={loadDashboard}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Category Seat Breakdown (from real confirmed bookings) */}
       {!loading && categoryBreakdown.entries.length > 0 && (

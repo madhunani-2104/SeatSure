@@ -19,15 +19,22 @@ import {
 import { AlertBanner } from "../components/AlertBanner";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CountdownTimer } from "../components/CountdownTimer";
+import { FairQueueEntryCard } from "../components/FairQueueCard";
 import { StatusBadge } from "../components/StatusBadge";
-import type { Booking, SeatHold } from "../types/api";
+import { useHoldActions } from "../hooks/useHoldActions";
+import { useWaitlistActions } from "../hooks/useWaitlistActions";
+import type { Booking, SeatHold, WaitlistEntry } from "../types/api";
 import { formatEventDate, formatPrice } from "../utils/format";
 
 type BookingTab = "all" | "holds" | "upcoming" | "previous" | "cancelled";
 
 export function MyBookingsPage() {
+  const { confirmHoldAction, releaseHoldAction } = useHoldActions();
+  const { acceptOfferAction, declineOfferAction, leaveWaitlistAction } =
+    useWaitlistActions();
   const [holds, setHolds] = useState<SeatHold[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [waitlist, setWaitlist] = useState<WaitlistEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BookingTab>("all");
@@ -37,9 +44,13 @@ export function MyBookingsPage() {
 
   const loadBookings = useCallback(async () => {
     try {
-      const data = await api.getMyBookings();
+      const [data, wlData] = await Promise.all([
+        api.getMyBookings(),
+        api.getMyWaitlist(),
+      ]);
       setHolds(data.holds);
       setBookings(data.bookings);
+      setWaitlist(wlData);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -59,45 +70,61 @@ export function MyBookingsPage() {
     setError(null);
     setSuccess(null);
     setBusyId(hold.id);
-    const key = getOrCreateHoldIdempotencyKey(hold.id);
-    try {
-      const booking = await api.confirmHold(hold.id, key);
-      clearHoldIdempotencyKey(hold.id);
-      setSuccess(
-        booking.idempotent_replay
-          ? `Idempotent replay returned existing booking for ${hold.event_title ?? "event"}.`
-          : `Confirmed ${booking.seat_count} seat(s) for ${hold.event_title ?? "event"}.`
-      );
-      await loadBookings();
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Failed to confirm hold. Retrying preserves your Idempotency-Key."
-      );
-      await loadBookings();
-    } finally {
-      setBusyId(null);
+    const result = await confirmHoldAction(hold);
+    if (result.data) {
+      setSuccess(result.message);
+    } else {
+      setError(result.error);
     }
+    await loadBookings();
+    setBusyId(null);
   };
 
   const handleReleaseHold = async (holdId: string) => {
     setError(null);
     setSuccess(null);
     setBusyId(holdId);
-    try {
-      await api.releaseHold(holdId);
-      clearHoldIdempotencyKey(holdId);
-      setSuccess("Hold released and seats returned to inventory.");
-      await loadBookings();
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to release hold."
-      );
-      await loadBookings();
-    } finally {
-      setBusyId(null);
+    const result = await releaseHoldAction(holdId);
+    if (result.data) {
+      setSuccess(result.message);
+    } else {
+      setError(result.error);
     }
+    await loadBookings();
+    setBusyId(null);
+  };
+
+  const handleAcceptWaitlist = async (entry: WaitlistEntry) => {
+    setError(null);
+    setSuccess(null);
+    setBusyId(entry.id);
+    const res = await acceptOfferAction(entry);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadBookings();
+    setBusyId(null);
+  };
+
+  const handleDeclineWaitlist = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setBusyId(entryId);
+    const res = await declineOfferAction(entryId);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadBookings();
+    setBusyId(null);
+  };
+
+  const handleLeaveWaitlist = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setBusyId(entryId);
+    const res = await leaveWaitlistAction(entryId);
+    if (res.data) setSuccess(res.message);
+    else setError(res.error);
+    await loadBookings();
+    setBusyId(null);
   };
 
   const confirmCancelBooking = async () => {
@@ -323,9 +350,23 @@ export function MyBookingsPage() {
                             {hold.event_title ?? "Event"}
                           </Link>
                           <div className="mt-2 space-y-1 text-xs text-slate-300">
-                            <div className="flex items-center gap-2">
-                              <Ticket className="w-3.5 h-3.5 text-amber-400" />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Ticket className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                               <span>{hold.seat_count} seat(s) held</span>
+                              {hold.seat_labels && hold.seat_labels.length > 0 ? (
+                                hold.seat_labels.map((lbl) => (
+                                  <span
+                                    key={lbl}
+                                    className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/35"
+                                  >
+                                    {lbl}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-[10px] text-slate-400">
+                                  · General Admission
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-2">
                               <MapPin className="w-3.5 h-3.5 text-blue-400" />
@@ -365,6 +406,27 @@ export function MyBookingsPage() {
                   })}
                 </div>
               )}
+            </section>
+          )}
+
+          {waitlist.length > 0 && (
+            <section className="space-y-3 pt-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                FairQueue Waiting List & Offers ({waitlist.length})
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {waitlist.map((entry) => (
+                  <FairQueueEntryCard
+                    key={entry.id}
+                    entry={entry}
+                    busy={busyId === entry.id}
+                    onAccept={handleAcceptWaitlist}
+                    onDecline={handleDeclineWaitlist}
+                    onLeave={handleLeaveWaitlist}
+                    onExpire={loadBookings}
+                  />
+                ))}
+              </div>
             </section>
           )}
 
@@ -408,6 +470,22 @@ export function MyBookingsPage() {
                             <span className="text-xs text-slate-300 font-medium whitespace-nowrap">
                               · {booking.seat_count} seat(s)
                             </span>
+                            {booking.seat_labels && booking.seat_labels.length > 0 ? (
+                              <span className="inline-flex flex-wrap items-center gap-1">
+                                {booking.seat_labels.map((lbl) => (
+                                  <span
+                                    key={lbl}
+                                    className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold bg-violet-500/20 text-violet-200 border border-violet-400/35"
+                                  >
+                                    {lbl}
+                                  </span>
+                                ))}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-500/15 text-slate-300 border border-slate-500/25">
+                                General Admission
+                              </span>
+                            )}
                             {booking.event_price_cents !== null && (
                               <span className="text-xs text-blue-300 font-semibold whitespace-nowrap">
                                 · {formatPrice(booking.event_price_cents * booking.seat_count)}

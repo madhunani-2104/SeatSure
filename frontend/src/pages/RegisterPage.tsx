@@ -11,7 +11,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
 import { AuthBrandShowcase } from "../components/AuthBrandShowcase";
@@ -21,6 +21,10 @@ import type { UserRole } from "../types/api";
 export function RegisterPage() {
   const { user, register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedFrom = (
+    location.state as { from?: { pathname?: string } } | null
+  )?.from?.pathname;
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -34,7 +38,7 @@ export function RegisterPage() {
   if (user && !regSuccess) {
     return (
       <Navigate
-        to={user.role === "organiser" ? "/organiser" : "/dashboard"}
+        to={requestedFrom || (user.role === "organiser" ? "/organiser" : "/dashboard")}
         replace
       />
     );
@@ -61,9 +65,13 @@ export function RegisterPage() {
       });
       setRegSuccess(true);
       window.setTimeout(() => {
-        navigate(created.role === "organiser" ? "/organiser" : "/dashboard", {
-          replace: true,
-        });
+        navigate(
+          requestedFrom ||
+            (created.role === "organiser" ? "/organiser" : "/dashboard"),
+          {
+            replace: true,
+          }
+        );
       }, 450);
     } catch (err) {
       setError(

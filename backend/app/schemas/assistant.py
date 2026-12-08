@@ -6,12 +6,23 @@ from pydantic import BaseModel, Field
 
 from app.schemas.booking import BookingOut
 from app.schemas.event import EventOut
+from app.schemas.group import GroupBookingOut
 from app.schemas.hold import HoldOut
+from app.schemas.seat import SeatSuggestionOut
+from app.schemas.waitlist import WaitlistEntryOut
+
+
+class AssistantConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=500)
 
 
 class AssistantQueryRequest(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     current_event_id: UUID | None = None
+    conversation_history: list[AssistantConversationMessage] = Field(
+        default_factory=list, max_length=12
+    )
 
 
 class AssistantAction(BaseModel):
@@ -25,7 +36,7 @@ class AssistantAction(BaseModel):
 
 class AssistantQueryResponse(BaseModel):
     reply: str
-    mode: Literal["rule-based"] = "rule-based"
+    mode: Literal["rule-based", "openrouter"] = "rule-based"
     llm_connected: bool = False
     model_label: str = "Rule-Based Assistant (Live PostgreSQL Data)"
     limitation_note: str = (
@@ -34,5 +45,8 @@ class AssistantQueryResponse(BaseModel):
     events: list[EventOut] = Field(default_factory=list)
     holds: list[HoldOut] = Field(default_factory=list)
     bookings: list[BookingOut] = Field(default_factory=list)
+    seat_suggestions: list[SeatSuggestionOut] = Field(default_factory=list)
+    waitlist_entries: list[WaitlistEntryOut] = Field(default_factory=list)
+    groups: list[GroupBookingOut] = Field(default_factory=list)
     actions: list[AssistantAction] = Field(default_factory=list)
     server_time: datetime

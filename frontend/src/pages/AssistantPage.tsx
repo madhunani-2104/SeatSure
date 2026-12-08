@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Armchair,
   Bot,
   Calendar,
   Info,
@@ -9,6 +10,8 @@ import {
   ShieldAlert,
   Sparkles,
   Ticket,
+  Timer,
+  Users,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
@@ -32,6 +35,16 @@ const PROMPT_GROUPS = [
       "Find free events",
       "Show workshops",
       "Show events with at least 3 seats available",
+      "Recommend workshops under $40 next week",
+    ],
+  },
+  {
+    title: "Seats, FairQueue & Groups",
+    prompts: [
+      "Suggest the best seats",
+      "How does FairQueue work?",
+      "Show my FairQueue status",
+      "Show my group bookings",
     ],
   },
   {
@@ -55,7 +68,7 @@ export function AssistantPage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [limitationNote, setLimitationNote] = useState(
-    "No external LLM API key is configured; responses use deterministic rule-based matching against live PostgreSQL data."
+    "Event discovery uses live PostgreSQL inventory. Private booking, queue, and group data stays scoped to your account."
   );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -81,11 +94,21 @@ export function AssistantPage() {
       ...prev,
       { id: `u-${Date.now()}`, sender: "user", text: trimmed },
     ]);
+    const conversationHistory = messages
+      .filter((message) => message.id !== "intro")
+      .slice(-12)
+      .map((message) => ({
+        role: message.sender,
+        content: message.text.slice(0, 500),
+      }));
     setInput("");
     setSending(true);
 
     try {
-      const response = await api.queryAssistant({ message: trimmed });
+      const response = await api.queryAssistant({
+        message: trimmed,
+        conversation_history: conversationHistory,
+      });
       if (response.limitation_note) {
         setLimitationNote(response.limitation_note);
       }
@@ -135,7 +158,7 @@ export function AssistantPage() {
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-500/15 border border-violet-400/30 text-violet-200 text-xs font-semibold mb-2">
             <Sparkles className="w-3.5 h-3.5 text-violet-300" />
-            <span>Rule-Based Agent · Live PostgreSQL Inventory</span>
+            <span>AI Concierge · Live PostgreSQL Inventory</span>
           </div>
           <h1 className="text-3xl font-extrabold text-white tracking-tight">
             SeatSure AI Booking Assistant
@@ -187,7 +210,7 @@ export function AssistantPage() {
               <span>Safety Guardrails</span>
             </div>
             <ul className="text-xs text-slate-300 space-y-1.5 leading-relaxed">
-              <li>• Queries real PostgreSQL events, holds, and bookings scoped to your JWT.</li>
+              <li>• Queries real PostgreSQL events, seats, FairQueue entries, groups, and bookings scoped to your JWT.</li>
               <li>• Never invents events, prices, or fake booking confirmations.</li>
               <li>• Read-only: holds and cancellations always require your explicit confirmation.</li>
             </ul>
@@ -206,7 +229,8 @@ export function AssistantPage() {
                   SeatSure Assistant
                 </div>
                 <div className="text-[11px] text-violet-300">
-                  Connected to FastAPI `/api/v1/assistant/query`
+                  {messages.slice().reverse().find((message) => message.data)?.data?.model_label ??
+                    "OpenRouter when available · rule-based fallback always ready"}
                 </div>
               </div>
             </div>
@@ -311,6 +335,103 @@ export function AssistantPage() {
                   </div>
                 )}
 
+                {msg.data && msg.data.holds.length > 0 && (
+                  <div className="mt-3 w-full max-w-xl space-y-2">
+                    {msg.data.holds.map((hold) => (
+                      <div
+                        key={hold.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-950/20 p-3.5 text-xs"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 font-bold text-white">
+                            <Timer className="h-3.5 w-3.5 text-amber-300" />
+                            {hold.event_title ?? "Event"} · {hold.seat_count} seat(s)
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {hold.seat_labels?.length
+                              ? hold.seat_labels.join(", ")
+                              : "General admission"}
+                          </div>
+                        </div>
+                        <StatusBadge status={hold.status} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.seat_suggestions.length > 0 && (
+                  <div className="mt-3 w-full max-w-xl space-y-2">
+                    {msg.data.seat_suggestions.map((suggestion) => (
+                      <div
+                        key={`${suggestion.kind}-${suggestion.seat_ids.join("-")}`}
+                        className="flex items-start gap-3 rounded-2xl border border-violet-400/25 bg-gradient-to-r from-violet-950/60 to-blue-950/50 p-3.5"
+                      >
+                        <Armchair className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            {suggestion.label}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {suggestion.reason}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.waitlist_entries.length > 0 && (
+                  <div className="mt-3 w-full max-w-xl space-y-2">
+                    {msg.data.waitlist_entries.slice(0, 4).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-500/20 bg-navy-950/90 p-3 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-white">
+                            {entry.event_title ?? "Event"} · {entry.seat_count} seat(s)
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {entry.queue_position
+                              ? `Queue position ${entry.queue_position}`
+                              : "Offer or queue status"}
+                          </div>
+                        </div>
+                        <span className="rounded-full bg-violet-500/15 px-2.5 py-1 text-[10px] font-bold uppercase text-violet-200">
+                          {entry.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.groups.length > 0 && (
+                  <div className="mt-3 w-full max-w-xl space-y-2">
+                    {msg.data.groups.slice(0, 4).map((group) => (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => navigate(`/groups/${group.id}`)}
+                        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-indigo-500/20 bg-navy-950/90 p-3 text-left transition-colors hover:border-violet-400/40"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                            <Users className="h-3.5 w-3.5 text-violet-300" />
+                            {group.name}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {group.event_title ?? "Event"} · {group.active_member_count}/
+                            {group.target_size} members
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold uppercase text-emerald-300">
+                          {group.status}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {msg.data && msg.data.actions.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {msg.data.actions.map((action, idx) => (
@@ -332,7 +453,7 @@ export function AssistantPage() {
             {sending && (
               <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-navy-950/85 border border-indigo-500/20 text-xs text-slate-300">
                 <span className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
-                <span>Querying live PostgreSQL records...</span>
+                <span>Checking live inventory and your account data...</span>
               </div>
             )}
           </div>

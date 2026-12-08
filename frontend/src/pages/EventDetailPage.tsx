@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  Grid3X3,
   KeyRound,
   Lock,
   MapPin,
@@ -9,10 +10,11 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
   ApiError,
@@ -22,15 +24,38 @@ import {
 import { AlertBanner } from "../components/AlertBanner";
 import { CountdownTimer } from "../components/CountdownTimer";
 import { EventBanner } from "../components/EventBanner";
+import { EventFairQueueBox } from "../components/FairQueueCard";
+import { CreateGroupBox } from "../components/GroupBookingPanel";
+import { SeatMapPicker } from "../components/SeatMapPicker";
 import { StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../context/ToastContext";
-import type { Booking, EventItem, SeatHold } from "../types/api";
+import { useHoldActions } from "../hooks/useHoldActions";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
+import { useWaitlistActions } from "../hooks/useWaitlistActions";
+import type {
+  Booking,
+  EventItem,
+  EventSeatMapResponse,
+  EventSeatOut,
+  EventWaitlistSummary,
+  SeatHold,
+  SeatSuggestionOut,
+  WaitlistEntry,
+} from "../types/api";
 import { formatEventDate, formatPrice } from "../utils/format";
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { pushToast } = useToast();
+  const { confirmHoldAction, releaseHoldAction } = useHoldActions();
+  const {
+    joinWaitlistAction,
+    acceptOfferAction,
+    declineOfferAction,
+    leaveWaitlistAction,
+  } = useWaitlistActions();
 
   const initialSeatsParam = Number(searchParams.get("seats") || "1");
   const initialSeats =
@@ -39,12 +64,18 @@ export function EventDetailPage() {
       : 1;
 
   const [event, setEvent] = useState<EventItem | null>(null);
+  const [seatMap, setSeatMap] = useState<EventSeatMapResponse | null>(null);
+  const [waitlistSummary, setWaitlistSummary] =
+    useState<EventWaitlistSummary | null>(null);
+  const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
   const [activeHold, setActiveHold] = useState<SeatHold | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [seatCount, setSeatCount] = useState(initialSeats);
 
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
+  const [waitlistBusy, setWaitlistBusy] = useState(false);
+  const [groupCreating, setGroupCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -53,15 +84,31 @@ export function EventDetailPage() {
       return;
     }
     try {
-      const [ev, myData] = await Promise.all([
+      const [ev, myData, wlData] = await Promise.all([
         api.getEvent(eventId),
         api.getMyBookings(),
+        api.getEventWaitlistStatus(eventId),
       ]);
       setEvent(ev);
+      setWaitlistSummary(wlData);
       const matchingActiveHold = myData.holds.find(
         (h) => h.event_id === eventId && h.status === "active"
       );
       setActiveHold(matchingActiveHold ?? null);
+
+      if (ev.seating_mode === "assigned") {
+        const mapData = await api.getEventSeatMap(eventId, seatCount);
+        setSeatMap(mapData);
+        const availIds = new Set(
+          mapData.seats
+            .filter((s) => s.status === "available")
+            .map((s) => s.id)
+        );
+        setSelectedSeatIds((prev) => prev.filter((id) => availIds.has(id)));
+      } else {
+        setSeatMap(null);
+        setSelectedSeatIds([]);
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -71,18 +118,22 @@ export function EventDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [eventId]);
+  }, [eventId, seatCount]);
 
   useEffect(() => {
     loadState();
   }, [loadState]);
 
+  useVisibilityInterval(loadState, 15000, Boolean(eventId));
+
   const maxSelectable = event
-    ? Math.max(1, Math.min(50, event.availability.available_seats))
+    ? event.availability.available_seats > 0
+      ? Math.min(50, event.availability.available_seats)
+      : 50
     : 1;
 
   useEffect(() => {
-    if (event && seatCount > maxSelectable) {
+    if (event && event.availability.available_seats > 0 && seatCount > maxSelectable) {
       setSeatCount(maxSelectable);
     }
   }, [event, maxSelectable, seatCount]);
@@ -97,6 +148,44 @@ export function EventDetailPage() {
     }
   }, [searchParams, event, maxSelectable]);
 
+  const selectedSeatLabels = useMemo(() => {
+    if (!seatMap || selectedSeatIds.length === 0) {
+      return [];
+    }
+    const byId = new Map(seatMap.seats.map((s) => [s.id, s.seat_label]));
+    return selectedSeatIds
+      .map((id) => byId.get(id))
+      .filter((lbl): lbl is string => Boolean(lbl));
+  }, [seatMap, selectedSeatIds]);
+
+  const handleToggleSeat = (seat: EventSeatOut) => {
+    if (seat.status !== "available" || activeHold || actionBusy) {
+      return;
+    }
+    setSelectedSeatIds((prev) => {
+      const exists = prev.includes(seat.id);
+      const next = exists
+        ? prev.filter((id) => id !== seat.id)
+        : prev.length < maxSelectable
+          ? [...prev, seat.id]
+          : prev;
+      if (next.length > 0) {
+        setSeatCount(next.length);
+      }
+      return next;
+    });
+  };
+
+  const handleApplySuggestion = (suggestion: SeatSuggestionOut) => {
+    if (activeHold || actionBusy) {
+      return;
+    }
+    setSelectedSeatIds(suggestion.seat_ids);
+    if (suggestion.seat_ids.length > 0) {
+      setSeatCount(suggestion.seat_ids.length);
+    }
+  };
+
   const handleHoldSeats = async () => {
     if (!eventId) {
       return;
@@ -106,11 +195,24 @@ export function EventDetailPage() {
     setConfirmedBooking(null);
     setActionBusy(true);
     try {
-      const hold = await api.createHold(eventId, seatCount);
+      const hold =
+        event?.seating_mode === "assigned"
+          ? selectedSeatIds.length > 0
+            ? await api.createHold(eventId, { seat_ids: selectedSeatIds })
+            : await api.createHold(eventId, {
+                seat_count: seatCount,
+                auto_pick_seats: true,
+              })
+          : await api.createHold(eventId, seatCount);
       getOrCreateHoldIdempotencyKey(hold.id);
       setActiveHold(hold);
+      setSelectedSeatIds([]);
+      const labelsNote =
+        hold.seat_labels && hold.seat_labels.length > 0
+          ? ` (${hold.seat_labels.join(", ")})`
+          : "";
       setSuccess(
-        `Held ${hold.seat_count} seat(s). Confirm before the countdown expires.`
+        `Held ${hold.seat_count} seat(s)${labelsNote}. Confirm before the countdown expires.`
       );
       await loadState();
     } catch (err) {
@@ -132,28 +234,16 @@ export function EventDetailPage() {
     setError(null);
     setSuccess(null);
     setActionBusy(true);
-    const idempotencyKey = getOrCreateHoldIdempotencyKey(activeHold.id);
-    try {
-      const booking = await api.confirmHold(activeHold.id, idempotencyKey);
-      clearHoldIdempotencyKey(activeHold.id);
-      setConfirmedBooking(booking);
+    const result = await confirmHoldAction(activeHold);
+    if (result.data) {
+      setConfirmedBooking(result.data);
       setActiveHold(null);
-      setSuccess(
-        booking.idempotent_replay
-          ? `Idempotent replay returned existing booking #${booking.id.slice(0, 8)}.`
-          : `Booking confirmed! ${booking.seat_count} seat(s) locked in.`
-      );
-      await loadState();
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Confirmation failed. You can safely retry with the same Idempotency-Key."
-      );
-      await loadState();
-    } finally {
-      setActionBusy(false);
+      setSuccess(result.message);
+    } else {
+      setError(result.error);
     }
+    await loadState();
+    setActionBusy(false);
   };
 
   const handleReleaseHold = async () => {
@@ -163,20 +253,78 @@ export function EventDetailPage() {
     setError(null);
     setSuccess(null);
     setActionBusy(true);
-    try {
-      await api.releaseHold(activeHold.id);
-      clearHoldIdempotencyKey(activeHold.id);
+    const result = await releaseHoldAction(activeHold.id);
+    if (result.data) {
       setActiveHold(null);
-      setSuccess("Hold released and seats returned to live inventory.");
-      await loadState();
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to release hold."
-      );
-      await loadState();
-    } finally {
-      setActionBusy(false);
+      setSuccess(result.message);
+    } else {
+      setError(result.error);
     }
+    await loadState();
+    setActionBusy(false);
+  };
+
+  const handleJoinWaitlist = async (
+    wlSeatCount: number,
+    preferredSection: string | null
+  ) => {
+    if (!eventId) return;
+    setError(null);
+    setSuccess(null);
+    setWaitlistBusy(true);
+    const res = await joinWaitlistAction(eventId, wlSeatCount, preferredSection);
+    if (res.data) {
+      setSuccess(res.message);
+    } else {
+      setError(res.error);
+    }
+    await loadState();
+    setWaitlistBusy(false);
+  };
+
+  const handleAcceptWaitlistOffer = async (entry: WaitlistEntry) => {
+    setError(null);
+    setSuccess(null);
+    setWaitlistBusy(true);
+    const res = await acceptOfferAction(entry);
+    if (res.data) {
+      setConfirmedBooking(res.data);
+      setActiveHold(null);
+      setSuccess(res.message);
+    } else {
+      setError(res.error);
+    }
+    await loadState();
+    setWaitlistBusy(false);
+  };
+
+  const handleDeclineWaitlistOffer = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setWaitlistBusy(true);
+    const res = await declineOfferAction(entryId);
+    if (res.data) {
+      setActiveHold(null);
+      setSuccess(res.message);
+    } else {
+      setError(res.error);
+    }
+    await loadState();
+    setWaitlistBusy(false);
+  };
+
+  const handleLeaveWaitlist = async (entryId: string) => {
+    setError(null);
+    setSuccess(null);
+    setWaitlistBusy(true);
+    const res = await leaveWaitlistAction(entryId);
+    if (res.data) {
+      setSuccess(res.message);
+    } else {
+      setError(res.error);
+    }
+    await loadState();
+    setWaitlistBusy(false);
   };
 
   if (loading) {
@@ -260,6 +408,12 @@ export function EventDetailPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2.5 mb-3">
               <StatusBadge status={event.status} />
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-200 border border-indigo-400/30">
+                <Grid3X3 className="w-3 h-3 text-violet-300" />
+                {event.seating_mode === "assigned"
+                  ? `Interactive Seat Map${event.layout_rows && event.layout_cols ? ` (${event.layout_rows}×${event.layout_cols})` : ""}`
+                  : "General Admission"}
+              </span>
               {event.organiser_name && (
                 <span className="text-xs text-slate-400">
                   Hosted by <strong className="text-slate-200">{event.organiser_name}</strong>
@@ -367,6 +521,35 @@ export function EventDetailPage() {
                 </span>
               </div>
             </div>
+
+            {event.seating_mode === "assigned" && seatMap && (
+              <div className="pt-4 border-t border-indigo-500/20 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-violet-200 flex items-center gap-1.5">
+                    <Grid3X3 className="w-4 h-4 text-violet-400" />
+                    <span>Interactive Seat Map</span>
+                  </h2>
+                  {selectedSeatLabels.length > 0 && !activeHold && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeatIds([])}
+                      className="text-xs font-medium text-indigo-300 hover:text-white underline"
+                    >
+                      Clear selection ({selectedSeatLabels.length})
+                    </button>
+                  )}
+                </div>
+
+                <SeatMapPicker
+                  seatMap={seatMap}
+                  selectedSeatIds={selectedSeatIds}
+                  onToggleSeat={handleToggleSeat}
+                  onApplySuggestion={handleApplySuggestion}
+                  disabled={Boolean(activeHold) || actionBusy || event.status !== "published"}
+                  maxSelectable={maxSelectable}
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -436,6 +619,19 @@ export function EventDetailPage() {
                     </span>
                   </span>
                 </div>
+                {activeHold.seat_labels && activeHold.seat_labels.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Assigned:</span>
+                    {activeHold.seat_labels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/35"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-baseline justify-between text-xs">
                   <span className="text-slate-400">Checkout Total</span>
                   <span className="font-bold text-blue-300">
@@ -548,11 +744,42 @@ export function EventDetailPage() {
                 )}
               </div>
 
-              <div className="mt-5 p-4 rounded-2xl bg-navy-950/80 border border-indigo-500/15 flex items-center justify-between text-sm">
-                <span className="text-slate-400">Estimated Total</span>
-                <span className="text-lg font-bold text-white">
-                  {formatPrice(event.price_cents * seatCount)}
-                </span>
+              <div className="mt-5 p-4 rounded-2xl bg-navy-950/80 border border-indigo-500/15 space-y-2 text-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Estimated Total</span>
+                  <span className="text-lg font-bold text-white">
+                    {formatPrice(
+                      event.price_cents *
+                        (selectedSeatIds.length > 0
+                          ? selectedSeatIds.length
+                          : seatCount)
+                    )}
+                  </span>
+                </div>
+                {event.seating_mode === "assigned" && (
+                  <div className="pt-2 border-t border-indigo-500/15 text-xs">
+                    {selectedSeatLabels.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-slate-400">Selected Seats:</span>
+                        {selectedSeatLabels.map((lbl) => (
+                          <span
+                            key={lbl}
+                            className="px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold bg-violet-500/25 text-violet-100 border border-violet-400/45"
+                          >
+                            {lbl}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-indigo-300">
+                        <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                        <span>
+                          Click seats on the map, or proceed to auto-pick best available seats.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <button
@@ -560,6 +787,7 @@ export function EventDetailPage() {
                 disabled={
                   actionBusy ||
                   available_seats < 1 ||
+                  seatCount > available_seats ||
                   event.status !== "published"
                 }
                 onClick={handleHoldSeats}
@@ -569,10 +797,70 @@ export function EventDetailPage() {
                   ? "Event Cancelled"
                   : available_seats < 1
                     ? "Sold Out"
-                    : actionBusy
-                      ? "Locking Seats..."
-                      : `Hold ${seatCount} Seat${seatCount > 1 ? "s" : ""}`}
+                    : seatCount > available_seats
+                      ? `Only ${available_seats} Left`
+                      : actionBusy
+                        ? "Locking Seats..."
+                        : selectedSeatLabels.length > 0
+                          ? `Hold ${selectedSeatLabels.length} Selected Seat${selectedSeatLabels.length > 1 ? "s" : ""}`
+                          : event.seating_mode === "assigned"
+                            ? `Auto-Pick & Hold ${seatCount} Seat${seatCount > 1 ? "s" : ""}`
+                            : `Hold ${seatCount} Seat${seatCount > 1 ? "s" : ""}`}
               </button>
+            </div>
+          )}
+
+          {waitlistSummary &&
+            event.status === "published" &&
+            (available_seats < seatCount ||
+              waitlistSummary.my_entry !== null ||
+              waitlistSummary.waiting_count > 0 ||
+              event.seating_mode === "assigned") && (
+              <div className="pt-2 border-t border-indigo-500/20">
+                <EventFairQueueBox
+                  summary={waitlistSummary}
+                  availableSeats={available_seats}
+                  requestedSeats={seatCount}
+                  busy={waitlistBusy}
+                  onJoin={handleJoinWaitlist}
+                  onAcceptOffer={handleAcceptWaitlistOffer}
+                  onDeclineOffer={handleDeclineWaitlistOffer}
+                  onLeave={handleLeaveWaitlist}
+                  onRefresh={loadState}
+                />
+              </div>
+            )}
+
+          {event.status === "published" && available_seats >= 2 && (
+            <div className="pt-2 border-t border-indigo-500/20">
+              <CreateGroupBox
+                availableSeats={available_seats}
+                busy={groupCreating}
+                onCreate={async (payload) => {
+                  if (!eventId) return;
+                  setGroupCreating(true);
+                  setError(null);
+                  try {
+                    const created = await api.createGroupBooking(
+                      eventId,
+                      payload
+                    );
+                    pushToast(
+                      "success",
+                      `Group "${created.name}" created! Share the invite link.`
+                    );
+                    navigate(`/groups/${created.id}`);
+                  } catch (err) {
+                    setError(
+                      err instanceof ApiError
+                        ? err.message
+                        : "Unable to create group booking."
+                    );
+                  } finally {
+                    setGroupCreating(false);
+                  }
+                }}
+              />
             </div>
           )}
 
@@ -587,7 +875,12 @@ export function EventDetailPage() {
                   ID: {confirmedBooking.id}
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  {confirmedBooking.seat_count} seat(s) confirmed · Key: {confirmedBooking.idempotency_key}
+                  {confirmedBooking.seat_count} seat(s) confirmed
+                  {confirmedBooking.seat_labels &&
+                  confirmedBooking.seat_labels.length > 0
+                    ? ` (${confirmedBooking.seat_labels.join(", ")})`
+                    : ""}
+                  {" "}· Key: {confirmedBooking.idempotency_key}
                 </div>
                 <Link
                   to="/bookings"

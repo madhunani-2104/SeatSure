@@ -1,9 +1,12 @@
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.event import EventStatus
+
+SeatingMode = Literal["general", "assigned"]
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -19,6 +22,10 @@ class EventCreateRequest(BaseModel):
     starts_at: datetime
     capacity: int = Field(gt=0, le=100_000)
     price_cents: int = Field(default=0, ge=0, le=100_000_000)
+    category: str | None = Field(default=None, min_length=2, max_length=64)
+    seating_mode: SeatingMode = "general"
+    layout_rows: int | None = Field(default=None, ge=1, le=50)
+    layout_cols: int | None = Field(default=None, ge=1, le=30)
 
     @field_validator("title", "venue")
     @classmethod
@@ -33,6 +40,14 @@ class EventCreateRequest(BaseModel):
     def strip_description(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("category")
+    @classmethod
+    def strip_category(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
     @field_validator("starts_at")
     @classmethod
     def normalize_starts_at(cls, value: datetime) -> datetime:
@@ -46,7 +61,19 @@ class EventUpdateRequest(BaseModel):
     starts_at: datetime | None = None
     capacity: int | None = Field(default=None, gt=0, le=100_000)
     price_cents: int | None = Field(default=None, ge=0, le=100_000_000)
+    category: str | None = Field(default=None, min_length=2, max_length=64)
+    seating_mode: SeatingMode | None = None
+    layout_rows: int | None = Field(default=None, ge=1, le=50)
+    layout_cols: int | None = Field(default=None, ge=1, le=30)
     status: EventStatus | None = None
+
+    @field_validator("category")
+    @classmethod
+    def strip_category(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("starts_at")
     @classmethod
@@ -73,9 +100,16 @@ class EventOut(BaseModel):
     starts_at: datetime
     capacity: int
     price_cents: int
+    category: str = "Community"
+    seating_mode: SeatingMode = "general"
+    layout_rows: int | None = None
+    layout_cols: int | None = None
     status: EventStatus
     created_at: datetime
     availability: EventAvailability
+    waitlist_waiting_count: int = 0
+    waitlist_offered_count: int = 0
+    waitlist_promoted_count: int = 0
 
 
 class OrganiserActivityItem(BaseModel):

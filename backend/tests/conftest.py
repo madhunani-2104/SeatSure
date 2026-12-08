@@ -14,7 +14,9 @@ import app.models  # noqa: F401
 
 @pytest.fixture(autouse=True)
 def _test_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
-    """Provide deterministic non-production JWT settings for tests when unset."""
+    """Provide test settings and prevent accidental external OpenRouter calls."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    get_settings.cache_clear()
     if not (os.getenv("JWT_SECRET_KEY") or get_settings().jwt_secret_key):
         monkeypatch.setenv(
             "JWT_SECRET_KEY",
@@ -22,6 +24,9 @@ def _test_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
         )
     monkeypatch.setenv("ENABLE_EXPIRY_WORKER", "false")
     monkeypatch.setenv("AUTO_SEED_DEMO_DATA", "false")
+    monkeypatch.setenv("DEMO_SEED_ENABLED", "false")
+    monkeypatch.setenv("ALLOW_DEMO_SEED_IN_PRODUCTION", "false")
+    monkeypatch.setenv("SEATSURE_DEMO_PASSWORD", "")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

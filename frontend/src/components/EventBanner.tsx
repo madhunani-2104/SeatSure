@@ -3,7 +3,7 @@ import type { EventItem } from "../types/api";
 import { inferEventCategory } from "../utils/eventVisuals";
 
 interface EventBannerProps {
-  event: Pick<EventItem, "title" | "description" | "venue" | "price_cents">;
+  event: Pick<EventItem, "title" | "description" | "venue" | "price_cents" | "category">;
   heightClass?: string;
   priceLabel?: string;
 }

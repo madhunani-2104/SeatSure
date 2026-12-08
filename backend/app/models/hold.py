@@ -77,3 +77,4 @@ class SeatHold(Base):
     event = relationship("Event", back_populates="holds")
     user = relationship("User", back_populates="holds")
     booking = relationship("Booking", back_populates="hold", uselist=False)
+    seat_allocations = relationship("SeatAllocation", back_populates="hold")

@@ -32,10 +32,16 @@ class IdempotencyRecord(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     operation: Mapped[str] = mapped_column(String(64), nullable=False)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    booking_id: Mapped[uuid.UUID] = mapped_column(
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("bookings.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    resource_type: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, default="booking"
+    )
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
     )
     response_status: Mapped[int] = mapped_column(Integer, nullable=False, default=201)
     created_at: Mapped[datetime] = mapped_column(

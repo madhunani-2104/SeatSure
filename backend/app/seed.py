@@ -21,8 +21,31 @@ from app.models.booking import Booking, BookingStatus
 from app.models.event import Event, EventStatus
 from app.models.hold import HoldStatus, SeatHold
 from app.models.idempotency import IdempotencyRecord
+from app.models.seat import EventSeat, SeatAllocation, SeatAllocationStatus
 from app.models.user import User, UserRole
+from app.services.categories import normalize_category
 from app.services.inventory import compute_confirm_request_hash
+from app.services.seat_intelligence import ensure_event_seats_generated
+
+DEFAULT_DEMO_PASSWORD = "SeatSureDemo!2026"
+BLOCKED_DEMO_PASSWORDS = {DEFAULT_DEMO_PASSWORD, "password", "Password123"}
+
+
+def validate_demo_password(password: str) -> str:
+    """Reject missing, default, weak, or public demo passwords."""
+    if not password or password in BLOCKED_DEMO_PASSWORDS:
+        raise RuntimeError("A strong non-default SEATSURE_DEMO_PASSWORD is required")
+    if len(password) < 16:
+        raise RuntimeError("SEATSURE_DEMO_PASSWORD must contain at least 16 characters")
+    if not any(character.islower() for character in password):
+        raise RuntimeError("SEATSURE_DEMO_PASSWORD must contain a lowercase character")
+    if not any(character.isupper() for character in password):
+        raise RuntimeError("SEATSURE_DEMO_PASSWORD must contain an uppercase character")
+    if not any(character.isdigit() for character in password):
+        raise RuntimeError("SEATSURE_DEMO_PASSWORD must contain a digit")
+    if not any(not character.isalnum() for character in password):
+        raise RuntimeError("SEATSURE_DEMO_PASSWORD must contain a symbol")
+    return password
 
 
 @dataclass(frozen=True)
@@ -34,6 +57,10 @@ class SeedEventSpec:
     hour_utc: int
     capacity: int
     price_cents: int
+    category: str | None = None
+    seating_mode: str = "general"
+    layout_rows: int | None = None
+    layout_cols: int | None = None
 
 
 DEMO_EVENTS: tuple[SeedEventSpec, ...] = (
@@ -48,6 +75,10 @@ DEMO_EVENTS: tuple[SeedEventSpec, ...] = (
         hour_utc=10,
         capacity=120,
         price_cents=4900,
+        category="Technology",
+        seating_mode="assigned",
+        layout_rows=10,
+        layout_cols=12,
     ),
     SeedEventSpec(
         title="Global FinTech & Cloud Architecture Expo 2026",
@@ -72,6 +103,10 @@ DEMO_EVENTS: tuple[SeedEventSpec, ...] = (
         hour_utc=11,
         capacity=40,
         price_cents=2900,
+        category="Workshop",
+        seating_mode="assigned",
+        layout_rows=5,
+        layout_cols=8,
     ),
     SeedEventSpec(
         title="Synthwave Under the Stars: Live Electronic Concert",
@@ -108,6 +143,10 @@ DEMO_EVENTS: tuple[SeedEventSpec, ...] = (
         hour_utc=13,
         capacity=80,
         price_cents=0,
+        category="Community",
+        seating_mode="assigned",
+        layout_rows=8,
+        layout_cols=10,
     ),
     SeedEventSpec(
         title="Kubernetes Zero-Downtime Production Bootcamp",
@@ -166,6 +205,12 @@ def _get_or_create_event(
     spec: SeedEventSpec,
     anchor_utc: datetime,
 ) -> tuple[Event, bool]:
+    resolved_category = normalize_category(
+        spec.category,
+        title=spec.title,
+        description=spec.description,
+        venue=spec.venue,
+    )
     existing = db.scalar(
         select(Event).where(
             Event.organiser_id == organiser.id,
@@ -173,6 +218,13 @@ def _get_or_create_event(
         )
     )
     if existing is not None:
+        if existing.category == "Community" and resolved_category != "Community":
+            existing.category = resolved_category
+        if spec.seating_mode == "assigned" and existing.seating_mode != "assigned":
+            existing.seating_mode = "assigned"
+            existing.layout_rows = spec.layout_rows
+            existing.layout_cols = spec.layout_cols
+        db.flush()
         return existing, False
 
     starts_at = (anchor_utc + timedelta(days=spec.days_offset)).replace(
@@ -186,6 +238,10 @@ def _get_or_create_event(
         starts_at=starts_at,
         capacity=spec.capacity,
         price_cents=spec.price_cents,
+        category=resolved_category,
+        seating_mode=spec.seating_mode,
+        layout_rows=spec.layout_rows,
+        layout_cols=spec.layout_cols,
         status=EventStatus.PUBLISHED,
     )
     db.add(event)
@@ -261,6 +317,8 @@ def _seed_booking_if_absent(
         operation="confirm_hold",
         request_hash=compute_confirm_request_hash(user.id, hold.id),
         booking_id=booking.id,
+        resource_type="booking",
+        resource_id=booking.id,
         response_status=201,
         created_at=created_at,
     )
@@ -307,8 +365,9 @@ def seed_demo_data(
     demo_password: str | None = None,
 ) -> dict[str, int]:
     """Idempotently populate demo accounts, 8 events, and sample booking history."""
-    resolved_password = demo_password or os.getenv(
-        "SEATSURE_DEMO_PASSWORD", "SeatSureDemo!2026"
+    resolved_password = validate_demo_password(
+        demo_password
+        or os.getenv("SEATSURE_DEMO_PASSWORD", "")
     )
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         # Serialize concurrent container/worker startups so seeding never races.
@@ -355,6 +414,13 @@ def seed_demo_data(
         )
         events_by_title[spec.title] = ev
         events_created += int(created_ev)
+        if ev.seating_mode == "assigned":
+            ensure_event_seats_generated(
+                db,
+                ev,
+                layout_rows=spec.layout_rows,
+                layout_cols=spec.layout_cols,
+            )
 
     demo_bookings = [
         # Primary demo attendee history (upcoming, past, and cancelled)
@@ -486,6 +552,61 @@ def seed_demo_data(
     ):
         holds_created += 1
 
+    # Idempotently attach physical seats to demo-seed bookings on assigned-seating demo events.
+    for spec in DEMO_EVENTS:
+        if spec.seating_mode != "assigned":
+            continue
+        ev = events_by_title[spec.title]
+        seats_list = list(
+            db.scalars(
+                select(EventSeat)
+                .where(EventSeat.event_id == ev.id, EventSeat.is_disabled.is_(False))
+                .order_by(EventSeat.quality_score.desc(), EventSeat.row_index.asc(), EventSeat.seat_number.asc())
+            ).all()
+        )
+        already_taken = set(
+            db.scalars(
+                select(SeatAllocation.seat_id).where(
+                    SeatAllocation.event_id == ev.id,
+                    SeatAllocation.status.in_(
+                        [SeatAllocationStatus.HELD, SeatAllocationStatus.BOOKED]
+                    ),
+                )
+            ).all()
+        )
+        open_pool = [s for s in seats_list if s.id not in already_taken]
+        confirmed_demo_bookings = list(
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.event_id == ev.id,
+                    Booking.status == BookingStatus.CONFIRMED,
+                    Booking.idempotency_key.like("demo-seed-%"),
+                )
+                .order_by(Booking.created_at.asc())
+            ).all()
+        )
+        for b in confirmed_demo_bookings:
+            has_alloc = db.scalar(
+                select(SeatAllocation.id).where(SeatAllocation.booking_id == b.id).limit(1)
+            )
+            if has_alloc is not None:
+                continue
+            if len(open_pool) < b.seat_count:
+                break
+            chunk = open_pool[: b.seat_count]
+            open_pool = open_pool[b.seat_count :]
+            for seat in chunk:
+                db.add(
+                    SeatAllocation(
+                        event_id=ev.id,
+                        seat_id=seat.id,
+                        hold_id=b.hold_id,
+                        booking_id=b.id,
+                        status=SeatAllocationStatus.BOOKED,
+                    )
+                )
+
     db.commit()
     return {
         "users_created": users_created,
@@ -496,8 +617,16 @@ def seed_demo_data(
 
 
 def main() -> None:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    demo_password = settings.validate_demo_seed_config()
+    if not settings.demo_seed_enabled:
+        raise RuntimeError(
+            "Demo seeding requires DEMO_SEED_ENABLED=true"
+        )
     with SessionLocal() as db:
-        summary = seed_demo_data(db)
+        summary = seed_demo_data(db, demo_password=demo_password)
     print("SeatSure demo seed complete (idempotent):")
     for key, count in summary.items():
         print(f"  {key}: {count}")

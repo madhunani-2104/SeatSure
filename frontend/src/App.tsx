@@ -9,6 +9,8 @@ import { AssistantPage } from "./pages/AssistantPage";
 import { AttendeeDashboardPage } from "./pages/AttendeeDashboardPage";
 import { EventDetailPage } from "./pages/EventDetailPage";
 import { EventsPage } from "./pages/EventsPage";
+import { GroupJoinPage } from "./pages/GroupJoinPage";
+import { GroupsPage } from "./pages/GroupsPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { MyBookingsPage } from "./pages/MyBookingsPage";
@@ -70,6 +72,30 @@ export function App() {
               element={
                 <AuthedPage>
                   <MyBookingsPage />
+                </AuthedPage>
+              }
+            />
+            <Route
+              path="/groups"
+              element={
+                <AuthedPage>
+                  <GroupsPage />
+                </AuthedPage>
+              }
+            />
+            <Route
+              path="/groups/:groupId"
+              element={
+                <AuthedPage>
+                  <GroupsPage />
+                </AuthedPage>
+              }
+            />
+            <Route
+              path="/groups/join/:inviteToken"
+              element={
+                <AuthedPage>
+                  <GroupJoinPage />
                 </AuthedPage>
               }
             />

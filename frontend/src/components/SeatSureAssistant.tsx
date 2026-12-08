@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Armchair,
   Bot,
   Calendar,
   Maximize2,
@@ -7,6 +8,8 @@ import {
   ShieldAlert,
   Sparkles,
   Ticket,
+  Timer,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -23,11 +26,11 @@ interface ChatMessage {
 }
 
 const QUICK_PROMPTS = [
-  "Find technology events",
-  "Show events with at least 3 seats available",
-  "I want to book 2 seats",
+  "Recommend events under $40 next week",
+  "Suggest the best seats",
+  "How does FairQueue work?",
+  "Show my group bookings",
   "Show my upcoming bookings",
-  "How do cancellations work?",
 ];
 
 export function SeatSureAssistant() {
@@ -42,7 +45,7 @@ export function SeatSureAssistant() {
     {
       id: "welcome",
       sender: "assistant",
-      text: "Hi! I'm the rule-based SeatSure Assistant powered directly by live PostgreSQL data. Ask me to search events, check seat availability, view your bookings, or guide you through holding & cancelling seats.",
+      text: "Hi! I'm your SeatSure AI Concierge. I can find events by category, budget, or date, suggest available seats, and help with FairQueue, group bookings, and your tickets.",
     },
   ]);
 
@@ -68,11 +71,19 @@ export function SeatSureAssistant() {
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setSending(true);
+    const conversationHistory = messages
+      .filter((message) => message.id !== "welcome")
+      .slice(-12)
+      .map((message) => ({
+        role: message.sender,
+        content: message.text.slice(0, 500),
+      }));
 
     try {
       const response = await api.queryAssistant({
         message: trimmed,
         current_event_id: currentEventId,
+        conversation_history: conversationHistory,
       });
       setMessages((prev) => [
         ...prev,
@@ -134,7 +145,10 @@ export function SeatSureAssistant() {
                 </div>
                 <div className="text-[10px] font-medium text-violet-300 flex items-center gap-1">
                   <Sparkles className="w-2.5 h-2.5" />
-                  <span>Rule-Based · No External LLM · Live DB</span>
+                  <span>
+                    {messages.slice().reverse().find((message) => message.data)?.data
+                      ?.model_label ?? "AI Concierge · Live event data"}
+                  </span>
                 </div>
               </div>
             </div>
@@ -244,6 +258,85 @@ export function SeatSureAssistant() {
                           {b.seat_count} seat(s) · #{b.id.slice(0, 8)}
                         </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.holds.length > 0 && (
+                  <div className="mt-2 w-full space-y-1.5">
+                    {msg.data.holds.slice(0, 3).map((hold) => (
+                      <div
+                        key={hold.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-950/20 p-2.5 text-[11px]"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-slate-200">
+                          <Timer className="h-3 w-3 shrink-0 text-amber-300" />
+                          {hold.event_title ?? "Event"} · {hold.seat_count} seat(s)
+                        </span>
+                        <span className="shrink-0 font-semibold text-amber-200">
+                          {hold.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.seat_suggestions.length > 0 && (
+                  <div className="mt-2 w-full space-y-1.5">
+                    {msg.data.seat_suggestions.map((suggestion) => (
+                      <div
+                        key={`${suggestion.kind}-${suggestion.seat_ids.join("-")}`}
+                        className="flex items-start gap-2 rounded-xl border border-violet-500/25 bg-violet-950/30 p-2.5 text-[11px]"
+                      >
+                        <Armchair className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" />
+                        <div>
+                          <div className="font-semibold text-white">{suggestion.label}</div>
+                          <div className="mt-0.5 text-slate-400">{suggestion.reason}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.waitlist_entries.length > 0 && (
+                  <div className="mt-2 w-full space-y-1.5">
+                    {msg.data.waitlist_entries.slice(0, 3).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between rounded-xl border border-indigo-500/20 bg-navy-950/85 p-2.5 text-[11px]"
+                      >
+                        <span className="truncate text-slate-200">
+                          {entry.event_title ?? "Event"} ·{" "}
+                          {entry.queue_position
+                            ? `#${entry.queue_position}`
+                            : entry.status}
+                        </span>
+                        <span className="ml-2 shrink-0 font-semibold text-violet-300">
+                          {entry.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.data && msg.data.groups.length > 0 && (
+                  <div className="mt-2 w-full space-y-1.5">
+                    {msg.data.groups.slice(0, 3).map((group) => (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => {
+                          navigate(`/groups/${group.id}`);
+                          setOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl border border-indigo-500/20 bg-navy-950/85 p-2.5 text-left text-[11px] hover:border-violet-400/40"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-slate-200">
+                          <Users className="h-3 w-3 shrink-0 text-violet-300" />
+                          {group.name} · {group.active_member_count}/{group.target_size}
+                        </span>
+                        <span className="ml-2 shrink-0 text-emerald-300">{group.status}</span>
+                      </button>
                     ))}
                   </div>
                 )}

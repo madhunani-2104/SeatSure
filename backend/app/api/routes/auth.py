@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -6,9 +7,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.exceptions import ConflictError, UnauthorizedError
+from app.core.config import get_settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.core.rate_limiting import limiter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -18,7 +21,10 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(lambda: get_settings().rate_limit_register)
 def register_user(
+    request: Request,
+    response: Response,
     payload: RegisterRequest,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
@@ -52,7 +58,10 @@ def register_user(
 
 
 @router.post("/login", response_model=TokenResponse)
+@limiter.limit(lambda: get_settings().rate_limit_login)
 def login_user(
+    request: Request,
+    response: Response,
     payload: LoginRequest,
     db: Session = Depends(get_db),
 ) -> TokenResponse:

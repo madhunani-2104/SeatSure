@@ -36,6 +36,12 @@ In high-demand event ticketing, naive "check availability in application code, t
 - **My Bookings (`/bookings`):** Active holds with live countdowns + confirm/release controls, confirmed/cancelled bookings with cancellation support, and hold history.
 - **Organiser Dashboard (`/organiser`):** Role-gated route and navbar link to publish events, monitor live capacity/holds/bookings, update capacity safely, and cancel events.
 
+### Phase 5 — AI Concierge
+- **Live Event Discovery:** The authenticated assistant searches published PostgreSQL events and recommends by category, USD budget, and date window; availability and assigned-seat suggestions come from current inventory.
+- **FairQueue, Groups & Booking History:** Explains FairQueue and group-booking flows, and retrieves the signed-in user's queue entries, groups, holds, and bookings.
+- **Conversation & Fallback:** The assistant carries recent turns for follow-up filters. With `OPENROUTER_API_KEY`, public event-discovery replies can be phrased by the configured OpenRouter model; missing or unavailable OpenRouter uses deterministic rule-based PostgreSQL responses. Private booking, queue, and group assistance always remains rule-based and account-scoped.
+- **Safety:** The assistant is read-only. Holds, cancellations, queue offers, and group actions require explicit confirmation through their existing application flows.
+
 ---
 
 ## 3. Technology Stack & Architecture
@@ -108,7 +114,7 @@ All inventory-changing transactions acquire locks in the same deterministic orde
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE seatsure_test OWNER seatsure;"
    ```
 
-3. **Create the root `.env` file** from [.env.example](file:///c:/Users/vyshu/OneDrive/Desktop/SeatSure/.env.example) (`.env` is ignored by `.gitignore` — never commit secrets):
+3. **Create the root `.env` file** from [.env.example](./.env.example) (`.env` is ignored by `.gitignore` — never commit secrets):
    ```powershell
    Copy-Item .env.example .env
    ```
@@ -121,9 +127,53 @@ All inventory-changing transactions acquire locks in the same deterministic orde
    ACCESS_TOKEN_EXPIRE_MINUTES=60
    HOLD_DURATION_SECONDS=120
    EXPIRY_WORKER_INTERVAL_SECONDS=15
+   ENVIRONMENT=development
+   DEMO_SEED_ENABLED=false
+   ALLOW_DEMO_SEED_IN_PRODUCTION=false
+   AUTO_SEED_DEMO_DATA=false
+   SEATSURE_DEMO_PASSWORD=
    CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
    VITE_API_BASE_URL=http://localhost:8000/api/v1
+   LLM_PROVIDER=openrouter
+   LLM_BASE_URL=https://openrouter.ai/api/v1
+   LLM_MODEL=openai/gpt-4o-mini
+   OPENROUTER_MODEL=openai/gpt-4o-mini
+   # Optional: omit or leave empty to use the rule-based fallback.
+   OPENROUTER_API_KEY=
+   RATE_LIMIT_LOGIN=5/minute
+   RATE_LIMIT_REGISTER=3/minute
+   RATE_LIMIT_ASSISTANT=10/minute
+   RATE_LIMIT_STORAGE_URI=memory://
+   TRUST_PROXY_HEADERS=false
    ```
+
+### Demo Seed Safety
+
+- Demo seeding is disabled by default.
+- Development/test seeding requires `DEMO_SEED_ENABLED=true`, `AUTO_SEED_DEMO_DATA=true` only for automatic startup, and `SEATSURE_DEMO_PASSWORD` set to a strong non-default password.
+- Production additionally requires `ENVIRONMENT=production`, `ALLOW_DEMO_SEED_IN_PRODUCTION=true`, and the explicit demo settings above.
+- `python -m app.seed` will refuse to run unless the explicit settings and strong password pass validation.
+- The seeder remains idempotent and non-destructive; it does not truncate or delete existing records.
+
+### API Rate Limiting
+
+- Login is limited to `RATE_LIMIT_LOGIN` per client IP.
+- Registration is limited to `RATE_LIMIT_REGISTER` per client IP.
+- AI Concierge is limited to `RATE_LIMIT_ASSISTANT` per authenticated bearer token, falling back to client IP for unauthenticated requests.
+- Exceeded limits return HTTP `429` with `error_code: RATE_LIMIT_EXCEEDED` and a `Retry-After` header.
+- Browser browsing and normal booking routes are not limited.
+
+`RATE_LIMIT_STORAGE_URI=memory://` is suitable for a single application instance. For Render or other multi-instance deployments, configure `redis://...` or `rediss://...` as a shared backend and set the URI in `RATE_LIMIT_STORAGE_URI`. Without shared storage, each instance maintains an independent counter and users can exceed the aggregate intended limit.
+
+Set `TRUST_PROXY_HEADERS=true` only behind a trusted reverse proxy such as Render. It reads `X-Forwarded-For` and `X-Real-IP` for client-IP limits. Leave it `false` for direct exposure or untrusted proxy configurations.
+
+For production multi-instance deployments:
+
+- Set `RATE_LIMIT_STORAGE_URI=rediss://...` (preferred) or `redis://...` to the same private/shared Redis service used by every backend instance.
+- Set `TRUST_PROXY_HEADERS=true` only when the application is reachable through a trusted proxy.
+- Set `TRUSTED_PROXY_CIDRS` to the proxy network CIDRs allowed to supply forwarded IP headers. Do not use `0.0.0.0/0` or `::/0`.
+- Redis connectivity is checked during application startup. If Redis is configured but unavailable, startup fails; the application does not silently switch to memory counters.
+- Use `memory://` only for local development and isolated tests.
 
 ---
 
@@ -202,6 +252,7 @@ Base prefix: `/api/v1` (except `/health`). Authenticated routes require `Authori
 | `DELETE` | `/api/v1/holds/{hold_id}` | Authenticated (owner) | Releases an active hold and restores availability |
 | `GET` | `/api/v1/bookings/me` | Authenticated | Returns the caller's holds and bookings with UTC `server_time` |
 | `POST` | `/api/v1/bookings/{booking_id}/cancel` | Authenticated (owner) | Cancels a confirmed booking (`409` if already cancelled) and restores availability |
+| `POST` | `/api/v1/assistant/query` | Authenticated | Searches live events and assists with seats, FairQueue, groups, and the caller's booking history |
 
 ---
 

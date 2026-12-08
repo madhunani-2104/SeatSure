@@ -13,12 +13,14 @@ import {
   ShieldCheck,
   Ticket,
   User as UserIcon,
+  Users,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import type { SeatHold } from "../types/api";
 import { CountdownTimer } from "./CountdownTimer";
 import { SeatSureAssistant } from "./SeatSureAssistant";
@@ -42,30 +44,25 @@ export function AppShell({ children }: { children: ReactNode }) {
     setProfileOpen(false);
   }, [location.pathname]);
 
-  useEffect(() => {
+  const fetchActive = useCallback(() => {
     if (!user) {
       return;
     }
-    let mounted = true;
-    const fetchActive = () => {
-      api
-        .getMyBookings()
-        .then((res) => {
-          if (mounted) {
-            setActiveHolds(res.holds.filter((h) => h.status === "active"));
-          }
-        })
-        .catch(() => {
-          // Non-blocking notification refresh
-        });
-    };
+    api
+      .getMyBookings()
+      .then((res) => {
+        setActiveHolds(res.holds.filter((h) => h.status === "active"));
+      })
+      .catch(() => {
+        // Non-blocking notification refresh
+      });
+  }, [user]);
+
+  useEffect(() => {
     fetchActive();
-    const timer = window.setInterval(fetchActive, 20000);
-    return () => {
-      mounted = false;
-      window.clearInterval(timer);
-    };
-  }, [user, location.pathname]);
+  }, [fetchActive, location.pathname]);
+
+  useVisibilityInterval(fetchActive, 20000, Boolean(user));
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -108,6 +105,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "My Bookings",
       shortLabel: "Bookings",
       icon: Ticket,
+    },
+    {
+      to: "/groups",
+      label: "Group Bookings",
+      shortLabel: "Groups",
+      icon: Users,
     },
     {
       to: "/assistant",

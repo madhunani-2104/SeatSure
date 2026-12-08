@@ -52,3 +52,6 @@ class User(Base):
     holds = relationship("SeatHold", back_populates="user")
     bookings = relationship("Booking", back_populates="user")
     idempotency_records = relationship("IdempotencyRecord", back_populates="user")
+    waitlist_entries = relationship("WaitlistEntry", back_populates="user")
+    created_groups = relationship("GroupBooking", back_populates="creator")
+    group_memberships = relationship("GroupMember", back_populates="user")

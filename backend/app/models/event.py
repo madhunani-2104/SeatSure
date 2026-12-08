@@ -31,7 +31,12 @@ class Event(Base):
     __table_args__ = (
         CheckConstraint("capacity > 0", name="ck_events_capacity_positive"),
         CheckConstraint("price_cents >= 0", name="ck_events_price_non_negative"),
+        CheckConstraint(
+            "seating_mode IN ('general', 'assigned')",
+            name="ck_events_seating_mode",
+        ),
         Index("ix_events_status_starts_at", "status", "starts_at"),
+        Index("ix_events_category", "category"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -51,6 +56,14 @@ class Event(Base):
     )
     capacity: Mapped[int] = mapped_column(Integer, nullable=False)
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    category: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="Community", server_default="Community"
+    )
+    seating_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="general", server_default="general"
+    )
+    layout_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    layout_cols: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[EventStatus] = mapped_column(
         Enum(
             EventStatus,
@@ -77,3 +90,7 @@ class Event(Base):
     organiser = relationship("User", back_populates="organised_events")
     holds = relationship("SeatHold", back_populates="event")
     bookings = relationship("Booking", back_populates="event")
+    seats = relationship("EventSeat", back_populates="event")
+    seat_allocations = relationship("SeatAllocation", back_populates="event")
+    waitlist_entries = relationship("WaitlistEntry", back_populates="event")
+    group_bookings = relationship("GroupBooking", back_populates="event")

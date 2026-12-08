@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.booking import BookingStatus
 from app.schemas.hold import HoldOut
@@ -19,6 +19,7 @@ class BookingOut(BaseModel):
     user_id: UUID
     hold_id: UUID
     seat_count: int
+    seat_labels: list[str] = Field(default_factory=list)
     status: BookingStatus
     idempotency_key: str
     created_at: datetime

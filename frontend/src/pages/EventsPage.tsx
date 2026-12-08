@@ -13,6 +13,7 @@ import { api, ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
 import { EventBanner } from "../components/EventBanner";
 import { useAuth } from "../context/AuthContext";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import type { EventItem } from "../types/api";
 import { inferEventCategory, type EventCategory } from "../utils/eventVisuals";
 import { formatEventDate, formatPrice } from "../utils/format";
@@ -74,11 +75,13 @@ export function EventsPage() {
 
   useEffect(() => {
     fetchEvents(false);
-    const interval = window.setInterval(() => {
-      fetchEvents(true);
-    }, 15000);
-    return () => window.clearInterval(interval);
   }, [fetchEvents]);
+
+  const refreshSilently = useCallback(() => {
+    fetchEvents(true);
+  }, [fetchEvents]);
+
+  useVisibilityInterval(refreshSilently, 15000);
 
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -317,8 +320,18 @@ export function EventsPage() {
                     >
                       {soldOut ? "Sold Out" : `${available_seats} seats left`}
                     </span>
-                    <span className="text-[11px] text-slate-400 tabular-nums">
-                      {occupancyPct}% filled
+                    <span className="text-[11px] text-slate-400 tabular-nums flex items-center gap-1.5">
+                      {(event.waitlist_waiting_count ?? 0) > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/20 text-violet-200 border border-violet-400/35">
+                          Waitlist ({event.waitlist_waiting_count})
+                        </span>
+                      )}
+                      {event.seating_mode === "assigned" && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-200 border border-indigo-400/30">
+                          Seat Map
+                        </span>
+                      )}
+                      <span>{occupancyPct}% filled</span>
                     </span>
                   </div>
 

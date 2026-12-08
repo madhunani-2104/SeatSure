@@ -86,3 +86,4 @@ class Booking(Base):
     user = relationship("User", back_populates="bookings")
     hold = relationship("SeatHold", back_populates="booking")
     idempotency_records = relationship("IdempotencyRecord", back_populates="booking")
+    seat_allocations = relationship("SeatAllocation", back_populates="booking")

@@ -54,7 +54,12 @@ const THEMES: Record<EventCategory, CategoryTheme> = {
   },
 };
 
-export function inferEventCategory(event: Pick<EventItem, "title" | "description" | "venue">): CategoryTheme {
+export function inferEventCategory(
+  event: Pick<EventItem, "title" | "description" | "venue" | "category">
+): CategoryTheme {
+  if (event.category && event.category in THEMES) {
+    return THEMES[event.category as EventCategory];
+  }
   const titleLower = event.title.toLowerCase();
   const fullLower = `${event.title} ${event.description} ${event.venue}`.toLowerCase();
 

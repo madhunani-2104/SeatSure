@@ -4,6 +4,7 @@ import {
   BarChart3,
   Calendar,
   Edit3,
+  Grid3X3,
   Layers,
   PlusCircle,
   RefreshCw,
@@ -19,32 +20,35 @@ import { api, ApiError } from "../api/client";
 import { AlertBanner } from "../components/AlertBanner";
 import { AnimatedCounter } from "../components/AnimatedCounter";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { OrganiserInsightsSection } from "../components/OrganiserInsightsSection";
+import { SeatMapPicker } from "../components/SeatMapPicker";
 import { StatusBadge } from "../components/StatusBadge";
-import type { EventItem, OrganiserActivityItem } from "../types/api";
-import { formatCurrency, formatEventDate, formatPrice } from "../utils/format";
-
-function defaultDateTimeLocal(): string {
-  const date = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-    date.getDate()
-  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function toDateTimeLocal(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return defaultDateTimeLocal();
-  }
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-    date.getDate()
-  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+import type {
+  EventItem,
+  EventSeatMapResponse,
+  EventSeatOut,
+  OrganiserActivityItem,
+  OrganiserInsightsResponse,
+  SeatingMode,
+} from "../types/api";
+import {
+  defaultDateTimeLocal,
+  formatCurrency,
+  formatEventDate,
+  formatPrice,
+  toDateTimeLocal,
+} from "../utils/format";
 
 export function OrganiserDashboardPage() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [activity, setActivity] = useState<OrganiserActivityItem[]>([]);
+  const [insights, setInsights] = useState<OrganiserInsightsResponse | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightFilters, setInsightFilters] = useState<{
+    start_date?: string;
+    end_date?: string;
+    event_id?: string;
+  }>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,8 +60,20 @@ export function OrganiserDashboardPage() {
   const [startsAt, setStartsAt] = useState(defaultDateTimeLocal);
   const [capacity, setCapacity] = useState(50);
   const [priceUsd, setPriceUsd] = useState("25.00");
+  const [seatingMode, setSeatingMode] = useState<SeatingMode>("general");
+  const [layoutRows, setLayoutRows] = useState<string>("5");
+  const [layoutCols, setLayoutCols] = useState<string>("10");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
+
+  // Seat map management modal state
+  const [seatMapEvent, setSeatMapEvent] = useState<EventItem | null>(null);
+  const [managedSeatMap, setManagedSeatMap] =
+    useState<EventSeatMapResponse | null>(null);
+  const [seatMapLoading, setSeatMapLoading] = useState(false);
+  const [busySeatId, setBusySeatId] = useState<string | null>(null);
+  const [cfgRows, setCfgRows] = useState<number>(5);
+  const [cfgCols, setCfgCols] = useState<number>(8);
 
   // Edit modal state
   const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
@@ -75,12 +91,14 @@ export function OrganiserDashboardPage() {
 
   const loadMyEvents = useCallback(async () => {
     try {
-      const [evData, actData] = await Promise.all([
+      const [evData, actData, insightsData] = await Promise.all([
         api.listMyEvents(),
         api.listMyEventActivity(15),
+        api.getMyInsights(insightFilters),
       ]);
       setEvents(evData);
       setActivity(actData);
+      setInsights(insightsData);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -90,7 +108,31 @@ export function OrganiserDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [insightFilters]);
+
+  const handleApplyInsightFilters = useCallback(
+    async (filters: {
+      start_date?: string;
+      end_date?: string;
+      event_id?: string;
+    }) => {
+      setInsightFilters(filters);
+      setInsightsLoading(true);
+      try {
+        const res = await api.getMyInsights(filters);
+        setInsights(res);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load filtered insights."
+        );
+      } finally {
+        setInsightsLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     loadMyEvents();
@@ -157,6 +199,14 @@ export function OrganiserDashboardPage() {
 
     setCreating(true);
     try {
+      const parsedRows =
+        seatingMode === "assigned" && Number.parseInt(layoutRows, 10) > 0
+          ? Number.parseInt(layoutRows, 10)
+          : undefined;
+      const parsedCols =
+        seatingMode === "assigned" && Number.parseInt(layoutCols, 10) > 0
+          ? Number.parseInt(layoutCols, 10)
+          : undefined;
       const created = await api.createEvent({
         title: title.trim(),
         venue: venue.trim(),
@@ -164,12 +214,16 @@ export function OrganiserDashboardPage() {
         starts_at: parsedDate.toISOString(),
         capacity: Number(capacity),
         price_cents: parsedPrice,
+        seating_mode: seatingMode,
+        layout_rows: parsedRows,
+        layout_cols: parsedCols,
       });
       setTitle("");
       setVenue("");
       setDescription("");
       setCapacity(50);
       setPriceUsd("25.00");
+      setSeatingMode("general");
       setSuccess(`Created "${created.title}" with ${created.capacity} seats.`);
       await loadMyEvents();
     } catch (err) {
@@ -178,6 +232,90 @@ export function OrganiserDashboardPage() {
       );
     } finally {
       setCreating(false);
+    }
+  };
+
+  const openSeatMapModal = async (ev: EventItem) => {
+    setSeatMapEvent(ev);
+    setManagedSeatMap(null);
+    setSeatMapLoading(true);
+    setCfgRows(ev.layout_rows ?? 5);
+    setCfgCols(ev.layout_cols ?? 8);
+    try {
+      const data = await api.getEventSeatMap(ev.id, 2);
+      setManagedSeatMap(data);
+      if (data.layout_rows) setCfgRows(data.layout_rows);
+      if (data.layout_cols) setCfgCols(data.layout_cols);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to load seat map."
+      );
+    } finally {
+      setSeatMapLoading(false);
+    }
+  };
+
+  const handleToggleManageSeat = async (seat: EventSeatOut) => {
+    if (!seatMapEvent) return;
+    setError(null);
+    setBusySeatId(seat.id);
+    try {
+      await api.toggleEventSeatDisabled(
+        seatMapEvent.id,
+        seat.id,
+        !seat.is_disabled
+      );
+      const updatedMap = await api.getEventSeatMap(seatMapEvent.id, 2);
+      setManagedSeatMap(updatedMap);
+      setSuccess(
+        `Seat ${seat.seat_label} marked ${!seat.is_disabled ? "disabled" : "available"}.`
+      );
+      await loadMyEvents();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to update seat state."
+      );
+    } finally {
+      setBusySeatId(null);
+    }
+  };
+
+  const handleConfigureLayout = async (mode: SeatingMode) => {
+    if (!seatMapEvent) return;
+    setError(null);
+    setBusyId(seatMapEvent.id);
+    try {
+      const updated = await api.configureSeatMap(seatMapEvent.id, {
+        seating_mode: mode,
+        layout_rows: mode === "assigned" ? cfgRows : undefined,
+        layout_cols: mode === "assigned" ? cfgCols : undefined,
+      });
+      setManagedSeatMap(updated);
+      setSeatMapEvent((prev) =>
+        prev
+          ? {
+              ...prev,
+              seating_mode: updated.seating_mode,
+              layout_rows: updated.layout_rows,
+              layout_cols: updated.layout_cols,
+              capacity: updated.summary.enabled_seats,
+            }
+          : null
+      );
+      setSuccess(
+        mode === "assigned"
+          ? `Configured ${updated.layout_rows}×${updated.layout_cols} interactive seat map.`
+          : "Switched event to General Admission seating."
+      );
+      await loadMyEvents();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Unable to configure seat map."
+      );
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -495,8 +633,12 @@ export function OrganiserDashboardPage() {
                       {item.event_title}
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {item.record_type === "booking" ? "Booking" : "Seat Hold"} ·{" "}
-                      {item.seat_count} seat(s) · {formatEventDate(item.timestamp)}
+                      {item.record_type === "booking"
+                        ? "Booking"
+                        : item.record_type === "waitlist"
+                          ? "FairQueue Waitlist"
+                          : "Seat Hold"}{" "}
+                      · {item.seat_count} seat(s) · {formatEventDate(item.timestamp)}
                     </div>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 shrink-0">
@@ -508,6 +650,13 @@ export function OrganiserDashboardPage() {
           )}
         </div>
       </div>
+
+      <OrganiserInsightsSection
+        insights={insights}
+        events={events}
+        loading={insightsLoading}
+        onApplyFilters={handleApplyInsightFilters}
+      />
 
       {/* Create Event + Manage Events */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -613,6 +762,94 @@ export function OrganiserDashboardPage() {
             </div>
 
             <div>
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                Seating Layout
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: "general", label: "General Admission" },
+                    { id: "assigned", label: "Interactive Seat Map" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSeatingMode(opt.id)}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                      seatingMode === opt.id
+                        ? "bg-violet-600/25 border-violet-400 text-white"
+                        : "bg-navy-950/90 border-indigo-500/20 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {seatingMode === "assigned" && (
+                <div className="mt-2.5 p-3 rounded-xl bg-navy-950/80 border border-indigo-500/20 space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: "Small (40 · 5×8)", cap: 40, r: "5", c: "8" },
+                      { label: "Medium (80 · 8×10)", cap: 80, r: "8", c: "10" },
+                      { label: "Large (120 · 10×12)", cap: 120, r: "10", c: "12" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setCapacity(preset.cap);
+                          setLayoutRows(preset.r);
+                          setLayoutCols(preset.c);
+                        }}
+                        className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-indigo-500/15 hover:bg-violet-600/30 text-indigo-200 border border-indigo-400/25 transition-colors"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="ev-rows"
+                        className="block text-[10px] uppercase tracking-wider text-slate-400 mb-0.5"
+                      >
+                        Rows
+                      </label>
+                      <input
+                        id="ev-rows"
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={layoutRows}
+                        onChange={(e) => setLayoutRows(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-navy-900 border border-indigo-500/25 text-xs text-white tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="ev-cols"
+                        className="block text-[10px] uppercase tracking-wider text-slate-400 mb-0.5"
+                      >
+                        Seats / Row
+                      </label>
+                      <input
+                        id="ev-cols"
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={layoutCols}
+                        onChange={(e) => setLayoutCols(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-navy-900 border border-indigo-500/25 text-xs text-white tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
               <label
                 htmlFor="ev-desc"
                 className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1"
@@ -697,8 +934,13 @@ export function OrganiserDashboardPage() {
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         <StatusBadge status={ev.status} />
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-200 border border-indigo-400/25">
+                          {ev.seating_mode === "assigned"
+                            ? `${ev.layout_rows ?? "?"}×${ev.layout_cols ?? "?"} Seat Map`
+                            : "General"}
+                        </span>
                         <span className="text-xs text-blue-300 font-semibold">
                           {formatPrice(ev.price_cents)}
                         </span>
@@ -714,7 +956,17 @@ export function OrganiserDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openSeatMapModal(ev)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-violet-200 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/35 inline-flex items-center gap-1.5"
+                      >
+                        <Grid3X3 className="w-3.5 h-3.5" />
+                        <span>Seat Map</span>
+                      </button>
+
                       <button
                         type="button"
                         disabled={isBusy}
@@ -739,7 +991,7 @@ export function OrganiserDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-center text-xs">
                     <div className="p-2.5 rounded-xl bg-navy-950/75 border border-indigo-500/15">
                       <div className="font-bold text-white tabular-nums">
                         {ev.capacity}
@@ -763,6 +1015,18 @@ export function OrganiserDashboardPage() {
                         {confirmed_bookings}
                       </div>
                       <div className="text-slate-400">Confirmed</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-navy-950/75 border border-violet-500/20">
+                      <div className="font-bold text-violet-300 tabular-nums">
+                        {ev.waitlist_waiting_count ?? 0}
+                      </div>
+                      <div className="text-slate-400">Waiting</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-navy-950/75 border border-indigo-500/20">
+                      <div className="font-bold text-indigo-200 tabular-nums">
+                        {ev.waitlist_promoted_count ?? 0}
+                      </div>
+                      <div className="text-slate-400">Promoted</div>
                     </div>
                   </div>
 
@@ -899,6 +1163,112 @@ export function OrganiserDashboardPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Seat Map Management Modal */}
+      {seatMapEvent &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/75 backdrop-blur-sm animate-fade-slide-up"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-4xl glass-card rounded-2xl p-6 border-indigo-500/35 max-h-[90vh] overflow-y-auto space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                    <Grid3X3 className="w-5 h-5 text-violet-400" />
+                    <span>Seat Map Manager — {seatMapEvent.title}</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Click any Available or Disabled seat to toggle availability, or configure grid dimensions when unbooked.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeatMapEvent(null)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Close seat map modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {seatMapLoading ? (
+                <div className="h-64 rounded-2xl skeleton-shimmer" />
+              ) : managedSeatMap ? (
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-navy-950/85 border border-indigo-500/20 flex flex-wrap items-end justify-between gap-3">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                          Rows
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={cfgRows}
+                          onChange={(e) => setCfgRows(Number(e.target.value))}
+                          className="w-20 px-2.5 py-1.5 rounded-lg bg-navy-900 border border-indigo-500/25 text-xs text-white tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                          Seats / Row
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={cfgCols}
+                          onChange={(e) => setCfgCols(Number(e.target.value))}
+                          className="w-20 px-2.5 py-1.5 rounded-lg bg-navy-900 border border-indigo-500/25 text-xs text-white tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === seatMapEvent.id}
+                        onClick={() => handleConfigureLayout("assigned")}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-violet-600 to-blue-600 disabled:opacity-60"
+                      >
+                        Apply Assigned Grid
+                      </button>
+                      {managedSeatMap.seating_mode === "assigned" && (
+                        <button
+                          type="button"
+                          disabled={busyId === seatMapEvent.id}
+                          onClick={() => handleConfigureLayout("general")}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-navy-900 hover:bg-navy-800 border border-indigo-500/25 disabled:opacity-60"
+                        >
+                          Switch to General
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-mono text-indigo-300">
+                      Capacity: {managedSeatMap.summary.enabled_seats}
+                    </span>
+                  </div>
+
+                  {managedSeatMap.seating_mode === "assigned" ? (
+                    <SeatMapPicker
+                      seatMap={managedSeatMap}
+                      mode="manage"
+                      onToggleSeat={handleToggleManageSeat}
+                      busySeatId={busySeatId}
+                    />
+                  ) : (
+                    <div className="p-8 rounded-2xl bg-navy-950/75 border border-indigo-500/20 text-center text-sm text-slate-300">
+                      This event currently uses General Admission. Click{" "}
+                      <strong className="text-white">Apply Assigned Grid</strong> above to generate an interactive seat map.
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
           </div>,
           document.body

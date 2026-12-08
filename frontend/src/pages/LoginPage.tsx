@@ -189,6 +189,7 @@ export function LoginPage() {
             New to SeatSure?{" "}
             <Link
               to="/register"
+              state={location.state}
               className="font-semibold text-violet-400 hover:text-violet-300 transition-colors"
             >
               Create an account
