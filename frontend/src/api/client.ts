@@ -13,7 +13,8 @@ import type {
 } from "../types/api";
 
 const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1"
+  import.meta.env.VITE_API_BASE_URL?.trim() ||
+  (import.meta.env.DEV ? "http://localhost:8000/api/v1" : "")
 ).replace(/\/+$/, "");
 
 const TOKEN_STORAGE_KEY = "seatsure_access_token";
@@ -52,6 +53,14 @@ async function request<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
 ): Promise<T> {
+  if (!API_BASE_URL) {
+    throw new ApiError(
+      "The SeatSure backend API URL is not configured for this deployment.",
+      0,
+      "API_CONFIGURATION_ERROR"
+    );
+  }
+
   const { skipAuth = false, headers: customHeaders, ...rest } = options;
   const headers = new Headers(customHeaders);
 
@@ -74,7 +83,7 @@ async function request<T>(
     });
   } catch {
     throw new ApiError(
-      "Unable to reach the SeatSure backend API. Ensure the FastAPI server is running.",
+      "Unable to reach the SeatSure backend API. Check your connection, API availability, and CORS configuration.",
       0,
       "NETWORK_ERROR"
     );

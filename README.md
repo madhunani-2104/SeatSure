@@ -147,6 +147,13 @@ npm run dev
 ```
 The Vite dev server runs at `http://localhost:5173` and reads `VITE_API_BASE_URL` from the root `.env`.
 
+### Production Deployment API Configuration
+
+- In Vercel, set `VITE_API_BASE_URL` to `https://seatsure-1.onrender.com/api/v1` for both **Production** and **Preview** environments.
+- In Render, set `CORS_ORIGINS` to `https://seat-sure-six.vercel.app`. The backend also permits HTTPS preview hostnames for this Vercel project (`seat-sure-six-*.vercel.app`); other Vercel projects and origins remain blocked.
+- Redeploy the Vercel project after changing `VITE_API_BASE_URL`. Vite embeds this value into the static build, so changing the setting alone does not update an already deployed frontend.
+- The backend health endpoint is `GET https://seatsure-1.onrender.com/health`; authentication routes are `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
+
 Production frontend checks:
 ```powershell
 cd frontend
